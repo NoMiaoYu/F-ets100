@@ -1,0 +1,61 @@
+name: Android Release
+
+on:
+  push:
+    tags:
+      - "android-v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: android
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install platform
+        run: |
+          yes | sdkmanager --licenses > /dev/null || true
+          sdkmanager "platforms;android-34" "build-tools;34.0.0"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+
+      - name: Build debug APK
+        run: gradle assembleDebug --no-daemon --stacktrace
+
+      - name: Publish APK
+        uses: softprops/action-gh-release@v2
+        with:
+          files: android/app/build/outputs/apk/debug/app-debug.apk
+          name: FastETS Mobile ${{ github.ref_name }}
+          body: |
+            > **本项目由 AI（Qoder）生成与修改。** APK 仅供学习、研究与技术交流；请自行审查并承担使用风险。
+
+            安卓端只展示答案，不自动提交成绩。需要：
+            - Android 8.0 及以上
+            - 悬浮窗权限（显示在其他应用上层）
+            - 从 FastETS 桌面端复制的 E听说 Token（快捷登录）
+
+            侵权联系：no.miaoyu@gmail.com
+          generate_release_notes: true
+          draft: false
+          prerelease: false

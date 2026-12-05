@@ -16,3 +16,8 @@ FastETS-Windows-x64.zip
 ui-react/node_modules/
 ui-react/dist/
 app/fastets/ui/web-legacy/
+
+android/.gradle/
+android/app/build/
+android/local.properties
+*.apk
