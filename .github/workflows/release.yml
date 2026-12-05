@@ -39,8 +39,6 @@ jobs:
       - name: Build with PyInstaller
         shell: cmd
         run: |
-          cd
-          dir packaging
           python -m PyInstaller --noconfirm --clean packaging\FastETS.spec > build.log 2>&1
           if errorlevel 1 (
             type build.log
@@ -48,31 +46,17 @@ jobs:
           )
           type build.log
 
-      - name: Publish build log on failure
+      - name: Surface build errors
         if: failure()
         shell: pwsh
         run: |
-          $lines = @()
-          if (Test-Path build.log) { $lines = @(Get-Content build.log) }
-          if ($lines.Count -eq 0) {
-            Write-Output "::error title=PyInstaller::build.log missing or empty (cwd $(Get-Location))"
-          } else {
-            $lines | Select-Object -Last 8 | ForEach-Object {
+          if (Test-Path build.log) {
+            Get-Content build.log | Select-Object -Last 8 | ForEach-Object {
               Write-Output ("::error title=PyInstaller::" + ($_ -replace '[\r\n]+', ' '))
             }
-          }
-          $body = "Build failed. Log tail:`n" + '```' + "`n"
-          if ($lines.Count -gt 0) {
-            $body += (($lines | Select-Object -Last 80) -join "`n")
           } else {
-            $body += "build.log was never created"
+            Write-Output "::error title=PyInstaller::build.log missing"
           }
-          $body += "`n" + '```'
-          $payload = @{ body = $body } | ConvertTo-Json
-          Invoke-RestMethod -Method Post `
-            -Uri "https://api.github.com/repos/${{ github.repository }}/commits/${{ github.sha }}/comments" `
-            -Headers @{ Authorization = "Bearer ${{ secrets.GITHUB_TOKEN }}"; Accept = "application/vnd.github+json" } `
-            -Body $payload -ContentType "application/json"
 
       - name: Package zip
         shell: pwsh
