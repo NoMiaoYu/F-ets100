@@ -9,6 +9,6 @@ __pycache__/
 Thumbs.db
 build/
 dist/
-*.spec
+/*.spec
 .git-sha1-backup/
 FastETS-Windows-x64.zip
