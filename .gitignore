@@ -11,3 +11,4 @@ build/
 dist/
 *.spec
 .git-sha1-backup/
+FastETS-Windows-x64.zip

@@ -39,8 +39,13 @@ jobs:
       - name: Build with PyInstaller
         shell: pwsh
         run: |
-          python -m PyInstaller --noconfirm --clean packaging/FastETS.spec 2>&1 | Tee-Object -FilePath build.log
+          # GitHub turns native stderr into terminating errors in pwsh; PyInstaller
+          # writes its progress to stderr, so relax that before running it.
+          $ErrorActionPreference = "Continue"
+          $PSNativeCommandUseErrorActionPreference = $false
+          python -m PyInstaller --noconfirm --clean packaging/FastETS.spec *> build.log
           $code = $LASTEXITCODE
+          Get-Content build.log -Tail 25
           if ($code -ne 0) {
             "### PyInstaller build failed (exit $code)" | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
             '```' | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
