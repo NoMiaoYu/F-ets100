@@ -39,9 +39,14 @@ jobs:
       - name: Build with PyInstaller
         shell: cmd
         run: |
+          cd
+          dir packaging
           python -m PyInstaller --noconfirm --clean packaging\FastETS.spec > build.log 2>&1
+          if errorlevel 1 (
+            type build.log
+            exit /b 1
+          )
           type build.log
-          if errorlevel 1 exit /b 1
 
       - name: Publish build log on failure
         if: failure()
