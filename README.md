@@ -50,7 +50,7 @@
 
 ## 手机端（Android，实验性）
 
-- 从 Releases 里下载 `FastETS-Mobile.apk`（标签 `android-v*`），在手机上安装（需允许安装未知来源应用）。
+- 从 Releases 里下载 `FastETS-Mobile.apk`（与 Windows 版在同一个 Release），在手机上安装（需允许安装未知来源应用）。
 - 打开桌面 FastETS 的“账号”页，点 **复制 Token（手机用）**。
 - 在手机 App 里粘贴 Token → 登录 → 选作业 → **查看答案** → **悬浮显示**。
 - 悬浮窗需要“显示在其他应用上层”权限；它会覆盖在官方 E听说 App 上方，可拖动标题移动。
