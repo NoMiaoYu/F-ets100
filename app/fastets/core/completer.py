@@ -330,6 +330,12 @@ class Completer:
 
     def load_paper(self, homework: Dict[str, Any]) -> LoadedPaper:
         """Download and parse every resource pack of one assignment."""
+        raw = homework.get("raw") or {}
+        if (
+            str(raw.get("first_column_id")) == "127"
+            or str(raw.get("set_type")) == "6"
+        ):
+            return self.load_word_paper(homework)
         base_url = str(
             homework.get("base_url") or config.ETS_CDN_BASE_URL
         )
@@ -636,6 +642,354 @@ class Completer:
         )
         return report
 
+    def load_word_paper(self, homework: Dict[str, Any]) -> LoadedPaper:
+        """Build a preview paper for a 同步词汇 homework."""
+        token = self.session.token or self.session.ensure_fresh_token()
+        homework_id = str(homework.get("id") or "")
+        row = dict(homework.get("raw") or {})
+        row["id"] = homework_id
+        struct = self.client.word_homework_struct(
+            token, row, self.session.parent_account_id
+        )
+        entries = list(struct.get("word_question") or [])
+        if not entries:
+            raise EtsApiError(f"作业「{homework.get('name')}」没有词汇题目")
+        groups: Dict[str, List[paper_mod.Question]] = {
+            "听音选义": [],
+            "单词跟读": [],
+        }
+        for index, entry in enumerate(entries):
+            point = int(entry.get("question_type") or 0)
+            content = str(entry.get("content") or "")
+            question_id = f"word:{homework_id}:{entry.get('id')}"
+            if point == 6:
+                options = []
+                try:
+                    for option in json.loads(entry.get("option") or "[]"):
+                        if isinstance(option, dict):
+                            options.append(
+                                {
+                                    "label": str(
+                                        option.get("option_name") or ""
+                                    ),
+                                    "text": str(
+                                        option.get("option_value") or ""
+                                    ),
+                                }
+                            )
+                except (TypeError, ValueError):
+                    options = []
+                answer = str(entry.get("answer") or "")
+                chosen = next(
+                    (
+                        item["text"]
+                        for item in options
+                        if item["label"] == answer
+                    ),
+                    "",
+                )
+                label = f"{answer}. {chosen}".strip()
+                groups["听音选义"].append(
+                    paper_mod.Question(
+                        question_id=question_id,
+                        homework_id=homework_id,
+                        content_url="word",
+                        order=index + 1,
+                        pack_order=index + 1,
+                        group_name="听音选义",
+                        structure_type="collector.word",
+                        question_text=(
+                            f"{content} {entry.get('translate') or ''}".strip()
+                        ),
+                        answers=[label] if label else [],
+                        context={},
+                        options=options,
+                        correct_answer=answer,
+                        max_score=1.0,
+                        read_text=label,
+                        original_text=content,
+                    )
+                )
+            else:
+                groups["单词跟读"].append(
+                    paper_mod.Question(
+                        question_id=question_id,
+                        homework_id=homework_id,
+                        content_url="word",
+                        order=index + 1,
+                        pack_order=index + 1,
+                        group_name="单词跟读",
+                        structure_type="collector.word",
+                        question_text=content,
+                        answers=[content],
+                        context={},
+                        max_score=1.0,
+                        read_text=content,
+                        single_recording=True,
+                    )
+                )
+        sections: List[paper_mod.Section] = []
+        for name, questions in groups.items():
+            if questions:
+                sections.append(
+                    paper_mod.Section(
+                        name,
+                        "collector.word",
+                        questions,
+                        max_score=float(len(questions)),
+                    )
+                )
+        if not sections:
+            raise EtsApiError(f"作业「{homework.get('name')}」没有词汇题目")
+        return LoadedPaper(homework, sections)
+
+    def complete_word_homework(
+        self,
+        homework: Dict[str, Any],
+        dry_run: Optional[bool] = None,
+        seq_id: str = "",
+    ) -> Dict[str, Any]:
+        """Complete a 同步词汇 homework (``first_column_id == 127``).
+
+        The questions and their answers come straight from ``g/homework/struct``;
+        the answers are booked through ``g/homework/score-sync``.  Choice
+        questions carry the official answer letter, read-aloud questions are
+        answered with a synthesised recording.
+        """
+        if dry_run is None:
+            dry_run = bool(self.settings.get("dry_run", True))
+        token = self.session.token or self.session.ensure_fresh_token()
+        homework_id = str(homework.get("id") or "")
+        resource_id = str(
+            homework.get("resource_id")
+            or (homework.get("raw") or {}).get("resource_id")
+            or ""
+        )
+        row = dict(homework.get("raw") or {})
+        row["id"] = homework_id
+
+        self.pacer.reset()
+        self._emit("start", f"开始完成词汇训练：{homework.get('name', '')}", percent=0)
+        struct = self.client.word_homework_struct(
+            token, row, self.session.parent_account_id
+        )
+        questions = list(struct.get("word_question") or [])
+        words = {
+            str(item.get("id")): item
+            for item in (struct.get("word") or [])
+            if isinstance(item, dict)
+        }
+        if not questions:
+            raise EtsApiError(f"作业「{homework.get('name')}」没有词汇题目")
+        unit_code = str(struct.get("unit_code") or "")
+        total = len(questions)
+        skip_n = max(
+            0,
+            min(int(self.settings.get("skip_last_n", 0) or 0), total - 1),
+        )
+        keep = questions[: total - skip_n]
+
+        ratio = float(self.settings.get("target_score_ratio", 0.9) or 0.9)
+        ratio = max(0.0, min(1.0, ratio))
+        read_score = int(round(ratio * 100))
+        wrong_every = max(1, int(round(1.0 / max(1e-6, 1.0 - ratio))))
+
+        oss_config = self.client.oss_upload_config(token)
+        uploader = oss.OssUploader(oss_config, logger=self._log)
+
+        class _Stub:
+            group_name = "同步词汇"
+
+        stub = _Stub()
+        details: List[Dict[str, Any]] = []
+        use_time = 0
+        done = 0
+        failed = 0
+        items: List[Dict[str, Any]] = []
+        for index, question in enumerate(keep):
+            self._check_cancel()
+            point = int(question.get("question_type") or 0)
+            word_id = question.get("word_id")
+            question_id = question.get("id")
+            content = str(question.get("content") or "")
+            label = f"同步词汇 {index + 1}/{total}：{content}"
+            self._emit(
+                "question",
+                f"处理中：{label}",
+                percent=round(index / max(total, 1) * 100),
+                group="同步词汇",
+            )
+            try:
+                if point == 6:
+                    answer = str(question.get("answer") or "").strip()
+                    options = json.loads(question.get("option") or "[]")
+                    letters = [
+                        str(item.get("option_name") or "")
+                        for item in options
+                        if isinstance(item, dict)
+                    ]
+                    correct = (index % wrong_every) != (wrong_every - 1)
+                    choose = answer if correct else next(
+                        (letter for letter in letters if letter != answer), answer
+                    )
+                    score = 100 if correct else 0
+                    use_time += 5
+                    details.append(
+                        {
+                            "word_id": word_id,
+                            "question_id": question_id,
+                            "score_rate": score / 100.0,
+                            "score_detail": json.dumps(
+                                {"choose": choose, "score": score},
+                                ensure_ascii=False,
+                            ),
+                            "client_time": time.strftime("%Y-%m-%d %H:%M:%S"),
+                        }
+                    )
+                elif dry_run:
+                    score = read_score
+                    use_time += 3
+                    details.append(
+                        {
+                            "word_id": word_id,
+                            "question_id": question_id,
+                            "score_rate": score / 100.0,
+                            "score_detail": json.dumps(
+                                {"choose": content, "score": score},
+                                ensure_ascii=False,
+                            ),
+                            "client_time": time.strftime("%Y-%m-%d %H:%M:%S"),
+                        }
+                    )
+                else:
+                    score = read_score
+                    goal = score_mod.clamp_ise(
+                        score_mod.ISE_FULL_SCORE * ratio
+                    )
+                    result = self._synthesize(content, label, stub)
+                    raw_path = (
+                        config.audio_cache_dir() / f"{crypto.random_hex(16)}.raw"
+                    )
+                    raw_path.write_bytes(result.audio)
+                    mp3_path = self._audio.to_mp3(raw_path)
+                    duration_ms = result.duration_ms or self._audio.duration_ms(
+                        mp3_path
+                    )
+                    speex_path: Optional[Path] = None
+                    try:
+                        speex_path = self._audio.to_speex(raw_path)
+                    except audio_mod.AudioError as exc:
+                        self._warn_speex_once(str(exc))
+                    self.pacer.upload()
+                    mp3 = uploader.upload(mp3_path, "audio")
+                    speex_url = ""
+                    if speex_path is not None:
+                        self.pacer.upload()
+                        speex_url = uploader.upload(speex_path, "speex")["url"]
+                    xml_text = score_mod.build_score_xml(
+                        content, "read_word", goal
+                    )
+                    xml_path = (
+                        config.audio_cache_dir() / f"{crypto.random_hex(16)}.xml"
+                    )
+                    xml_path.write_text(xml_text, encoding="utf-8")
+                    self.pacer.upload()
+                    xml = uploader.upload(xml_path, "xml")
+                    seconds = max(1, int(round(duration_ms / 1000.0)))
+                    use_time += seconds
+                    entry = {
+                        "word_id": word_id,
+                        "question_id": question_id,
+                        "score_rate": score / 100.0,
+                        "score_detail": json.dumps(
+                            {"choose": content, "score": score},
+                            ensure_ascii=False,
+                        ),
+                        "audio_file_id_str": "",
+                        "audio_url": mp3["url"],
+                        "xml_file_id_str": "",
+                        "xml_url": xml["url"],
+                        "client_time": time.strftime("%Y-%m-%d %H:%M:%S"),
+                    }
+                    if speex_url:
+                        entry["spx_url"] = speex_url
+                    details.append(entry)
+                    if not self.settings.get("keep_audio_cache", True):
+                        _cleanup(raw_path, mp3_path, xml_path, speex_path)
+                    else:
+                        _cleanup(raw_path)
+                done += 1
+                items.append(
+                    {
+                        "order": index + 1,
+                        "kind": "听音选义" if point == 6 else "单词跟读",
+                        "status": "dry-run" if dry_run else "submitted",
+                        "text": content,
+                    }
+                )
+            except CancelledError:
+                raise
+            except Exception as exc:  # noqa: BLE001 - keep the run going
+                failed += 1
+                items.append(
+                    {
+                        "order": index + 1,
+                        "kind": "听音选义" if point == 6 else "单词跟读",
+                        "status": "failed",
+                        "message": str(exc),
+                    }
+                )
+                self._emit("error", f"{label} 失败：{exc}", group="同步词汇")
+                self._info("词汇题失败 %s: %s", label, exc)
+
+        report: Dict[str, Any] = {
+            "homework_id": homework_id,
+            "homework_name": homework.get("name", ""),
+            "dry_run": dry_run,
+            "total": total,
+            "done": done,
+            "failed": failed,
+            "skipped": skip_n,
+            "items": items,
+        }
+        if details and not dry_run:
+            try:
+                self.pacer.request()
+                answer = self.client.submit_word_homework(
+                    token,
+                    homework_id,
+                    resource_id,
+                    details,
+                    unit_code=unit_code,
+                    use_time=use_time,
+                    seq_id=seq_id,
+                    parent_account_id=self.session.parent_account_id,
+                )
+                report["official"] = answer
+                self.pacer.request()
+                detail = self.client.word_score_detail(
+                    token, homework_id, resource_id
+                )
+                report["score_detail"] = detail
+            except Exception as exc:  # noqa: BLE001 - never fail the run on it
+                report["official_error"] = str(exc)
+                self._info("词汇作业上报失败: %s", exc)
+
+        report["status"] = "completed" if failed == 0 else "partial"
+        self._emit(
+            "done",
+            (
+                f"演练完成（未提交）：「{report['homework_name']}」"
+                if dry_run
+                else f"词汇训练「{report['homework_name']}」完成"
+            )
+            + f" {done}/{total}"
+            + (f"，失败 {failed} 题" if failed else ""),
+            percent=100,
+            report=report,
+        )
+        return report
+
     def _lookup_resource_id(self, homework_id: str, token=None) -> str:
         """Find the ``resource_id`` of an assignment in the homework list.
 
@@ -765,6 +1119,12 @@ class Completer:
         """Complete one assignment and return a per-question report."""
         if dry_run is None:
             dry_run = bool(self.settings.get("dry_run", True))
+        raw = homework.get("raw") or {}
+        if (
+            str(raw.get("first_column_id")) == "127"
+            or str(raw.get("set_type")) == "6"
+        ):
+            return self.complete_word_homework(homework, dry_run=dry_run)
         token = self.session.token or self.session.ensure_fresh_token()
         paper = paper or self.load_paper(homework)
 

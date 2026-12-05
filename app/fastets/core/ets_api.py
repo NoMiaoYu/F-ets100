@@ -35,6 +35,11 @@ ROUTE_HOMEWORK_REPORT_SCORE = "g/homework/report-score"
 ROUTE_HOMEWORK_SUBMIT = "m/homework/submit"
 # Self-practice / mock-exam sets (教材同步 / 模考) book their score by set id.
 ROUTE_SET_SCORE_DETAIL = "m/set/get-score-detail"
+# 同步词汇 (first_column_id 127): the questions live in a word struct and the
+# answers are booked per word through the word score sync route.
+ROUTE_WORD_STRUCT = "g/homework/struct"
+ROUTE_WORD_SCORE_SYNC = "g/homework/score-sync"
+ROUTE_WORD_SCORE_DETAIL = "g/homework/score-detail"
 
 # Business error codes we act on --------------------------------------------
 CODE_DEVICE_BIND_REQUIRED = 30014
@@ -697,6 +702,78 @@ class EtsApiClient:
             "is_zk_pad": 0,
         }
         payload = self.request(ROUTE_AUDIO_SYNC, params, query={"sn": sn})
+        body = payload.get("body")
+        return body if isinstance(body, dict) else {}
+
+    def word_homework_struct(
+        self,
+        token: str,
+        homework: Dict[str, Any],
+        parent_account_id: str = "",
+    ) -> Dict[str, Any]:
+        """The word list and questions of a 同步词汇 homework.
+
+        The web client posts the whole homework row (the fields of the list
+        entry are sent flat) with ``exam_id = null``.
+        """
+        params = self._common(token)
+        params.update(homework)
+        params["exam_id"] = None
+        params["homework_id"] = str(homework.get("id") or "")
+        if parent_account_id:
+            params["parent_account_id"] = parent_account_id
+        payload = self.request(ROUTE_WORD_STRUCT, params)
+        body = payload.get("body")
+        return body if isinstance(body, dict) else {}
+
+    def submit_word_homework(
+        self,
+        token: str,
+        homework_id: str,
+        resource_id: str,
+        detail: List[Dict[str, Any]],
+        unit_code: str = "",
+        use_time: int = 0,
+        seq_id: str = "",
+        word_type: int = 6,
+        parent_account_id: str = "",
+    ) -> Dict[str, Any]:
+        """Book the answers of a 同步词汇 homework."""
+        params = self._common(token)
+        params.update(
+            {
+                "detail": detail,
+                "homework_id": int(homework_id),
+                "resource_id": str(resource_id),
+                "type": word_type,
+                "use_time": int(use_time),
+                "mark_service": 1,
+                "seq_id": seq_id or crypto.random_hex(16),
+            }
+        )
+        if unit_code:
+            params["source"] = 1
+            params["unit_code"] = unit_code
+        if parent_account_id:
+            params["parent_account_id"] = parent_account_id
+        payload = self.request(ROUTE_WORD_SCORE_SYNC, params)
+        body = payload.get("body")
+        return body if isinstance(body, dict) else {}
+
+    def word_score_detail(
+        self,
+        token: str,
+        homework_id: str,
+        resource_id: str = "",
+    ) -> Dict[str, Any]:
+        params = self._common(token)
+        params.update(
+            {
+                "homework_id": int(homework_id),
+                "resource_id": str(resource_id),
+            }
+        )
+        payload = self.request(ROUTE_WORD_SCORE_DETAIL, params)
         body = payload.get("body")
         return body if isinstance(body, dict) else {}
 
