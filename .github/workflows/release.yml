@@ -52,9 +52,18 @@ jobs:
         if: failure()
         shell: pwsh
         run: |
+          $lines = @()
+          if (Test-Path build.log) { $lines = @(Get-Content build.log) }
+          if ($lines.Count -eq 0) {
+            Write-Output "::error title=PyInstaller::build.log missing or empty (cwd $(Get-Location))"
+          } else {
+            $lines | Select-Object -Last 8 | ForEach-Object {
+              Write-Output ("::error title=PyInstaller::" + ($_ -replace '[\r\n]+', ' '))
+            }
+          }
           $body = "Build failed. Log tail:`n" + '```' + "`n"
-          if (Test-Path build.log) {
-            $body += ((Get-Content build.log -Tail 80) -join "`n")
+          if ($lines.Count -gt 0) {
+            $body += (($lines | Select-Object -Last 80) -join "`n")
           } else {
             $body += "build.log was never created"
           }
