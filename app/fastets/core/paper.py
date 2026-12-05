@@ -467,7 +467,7 @@ class Question:
         structure = self.structure_type
         name = self.group_name
         if structure == "collector.choose":
-            return "听后选择"
+            return "听音选义" if "听音" in name else "听后选择"
         if structure == "collector.fill":
             return "听后记录"
         if structure == "collector.picture":

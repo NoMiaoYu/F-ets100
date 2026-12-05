@@ -359,6 +359,8 @@ export function HomeworkView({
     setParsing(true);
     try {
       await parseSelected();
+      const scroller = document.querySelector(".page-scroll");
+      if (scroller) scroller.scrollTo({ top: 0, behavior: "smooth" });
     } finally {
       setParsing(false);
     }
@@ -554,6 +556,10 @@ function PlayButton({ text, playTts }) {
 function PaperQuestion({ question, playTts }) {
   const candidates = question.answer_candidates || [];
   const sentences = question.sentences || [];
+  const options = question.options || [];
+  const isChoice =
+    question.structure_type === "collector.choose" ||
+    (options.length > 0 && question.correct_answer);
   const single =
     (question.answers && question.answers.length ? question.answers[0] : "") ||
     question.read_text ||
@@ -569,7 +575,29 @@ function PaperQuestion({ question, playTts }) {
           <span className="muted">满分 {question.max_score}</span>
         ) : null}
       </div>
-      {question.record_per_segment && sentences.length ? (
+      {isChoice ? (
+        <div className="choice-box">
+          <div className="choice-options">
+            {options.map((option) => {
+              const correct =
+                String(option.label) === String(question.correct_answer);
+              return (
+                <div
+                  key={option.label}
+                  className={`choice-option ${correct ? "correct" : ""}`}
+                >
+                  <span className="choice-label">{option.label}</span>
+                  <span>{option.text}</span>
+                  {correct ? <span className="tag accent">正确答案</span> : null}
+                </div>
+              );
+            })}
+          </div>
+          <div className="muted">
+            选择题：提交选项 {question.correct_answer}，不会生成朗读录音。
+          </div>
+        </div>
+      ) : question.record_per_segment && sentences.length ? (
         <>
           <div className="muted">
             整篇短文，共 {sentences.length} 段，每段单独录一条录音。

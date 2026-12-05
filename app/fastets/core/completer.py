@@ -697,7 +697,7 @@ class Completer:
                         order=index + 1,
                         pack_order=index + 1,
                         group_name="听音选义",
-                        structure_type="collector.word",
+                        structure_type="collector.choose",
                         question_text=(
                             f"{content} {entry.get('translate') or ''}".strip()
                         ),
