@@ -624,6 +624,13 @@ class FastETSApi:
             return self._fail(exc)
         return self._ok(account=result["account"].get("name", ""))
 
+    def export_token(self) -> Dict[str, Any]:
+        """Hand the current token to the local UI for the mobile app."""
+        token = self.session.token
+        if not token:
+            return self._fail("尚未登录")
+        return self._ok(token=token)
+
     def ets_client_status(self) -> Dict[str, Any]:
         """Check whether the official client exposes its debug port."""
         from ..core import ets_cdp

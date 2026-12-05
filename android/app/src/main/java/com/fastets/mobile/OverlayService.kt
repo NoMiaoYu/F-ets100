@@ -93,7 +93,7 @@ class OverlayService : Service() {
                 setPadding(0, dp(4), 0, dp(8))
             }
             val closeView = TextView(this).apply {
-                text = "✕"
+                this.text = "✕"
                 setTextColor(0xFF9AA6C8.toInt())
                 textSize = 18f
                 setPadding(dp(10), dp(2), dp(6), dp(8))

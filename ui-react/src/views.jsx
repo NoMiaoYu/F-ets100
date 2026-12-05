@@ -201,6 +201,23 @@ export function AccountView({
             <Button onClick={logout}>退出登录</Button>
             <Button
               variant="filled"
+              onClick={async () => {
+                const result = await call("export_token");
+                if (!result.ok) {
+                  toast(result.message);
+                  return;
+                }
+                try {
+                  await navigator.clipboard.writeText(result.token);
+                  toast("Token 已复制，粘贴到手机 FastETS 即可快捷登录");
+                } catch {
+                  toast("复制失败，请重试");
+                }
+              }}
+            >
+              复制 Token（手机用）
+            </Button>
+            <Button
               onClick={() => {
                 try {
                   navigator.clipboard.writeText(deviceCode || "");
