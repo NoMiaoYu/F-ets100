@@ -1,0 +1,13 @@
+.venv/
+.venv-build/
+_research/
+__pycache__/
+*.py[cod]
+*.log
+.env
+.DS_Store
+Thumbs.db
+build/
+dist/
+*.spec
+.git-sha1-backup/

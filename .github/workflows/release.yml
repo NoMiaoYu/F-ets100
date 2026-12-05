@@ -1,0 +1,75 @@
+name: Release (Windows)
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: app
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: app/requirements.txt
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pyinstaller
+
+      - name: Show build environment
+        run: |
+          python -c "import sys; print(sys.version)"
+          python -m PyInstaller --version
+
+      - name: Build with PyInstaller
+        shell: pwsh
+        run: |
+          python -m PyInstaller --noconfirm --clean packaging/FastETS.spec 2>&1 | Tee-Object -FilePath build.log
+          $code = $LASTEXITCODE
+          if ($code -ne 0) {
+            "### PyInstaller build failed (exit $code)" | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
+            '```' | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
+            Get-Content build.log -Tail 150 | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
+            '```' | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
+            exit $code
+          }
+
+      - name: Package zip
+        shell: pwsh
+        run: |
+          Compress-Archive -Path dist/FastETS/* -DestinationPath FastETS-Windows-x64.zip -Force
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: app/FastETS-Windows-x64.zip
+          fail_on_unmatched_files: true
+          name: FastETS Windows ${{ github.ref_name }}
+          body: |
+            > **本项目由 AI（Qoder）生成与修改。** 代码与产物可能包含错误，请自行审查并承担使用风险。
+
+            > **仅供学习、研究与技术交流，严禁用于任何正式考试、竞赛或其他违规场景。** 使用本项目造成的任何后果由使用者自行承担。详见仓库 README 的《免责声明》。
+
+            Windows x64 免安装版：解压 `FastETS-Windows-x64.zip` 后运行 `FastETS.exe`。
+
+            - 需要 E听说 官方客户端用于读取登录态
+            - 默认开启演练模式（只生成音频，不上传、不提交）
+            - 侵权联系：no.miaoyu@gmail.com
+          generate_release_notes: true
+          draft: false
+          prerelease: false
