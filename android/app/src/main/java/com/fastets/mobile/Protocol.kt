@@ -21,8 +21,16 @@ data class Account(
     val parentId: String,
     val name: String,
     val grade: String,
-    val className: String
-)
+    val className: String,
+    val classId: String,
+    val status: String,
+    val outOfDate: String,
+    val mobileStatus: String
+) {
+    val usable: Boolean
+        get() = status == "0" && outOfDate == "0" &&
+            classId.isNotEmpty() && mobileStatus == "1"
+}
 
 class Homework(val raw: JSONObject) {
     val id: String get() = raw.optString("id")
@@ -130,7 +138,11 @@ object EtsClient {
                     parentId = parentId,
                     name = value.optString("name"),
                     grade = value.optString("grade"),
-                    className = value.optString("class_name")
+                    className = value.optString("class_name"),
+                    classId = value.optString("class_id"),
+                    status = value.optString("status"),
+                    outOfDate = value.optString("out_of_date"),
+                    mobileStatus = value.optString("mobile_status")
                 )
             )
         }

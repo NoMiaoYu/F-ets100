@@ -251,7 +251,7 @@ class MainActivity : AppCompatActivity() {
                 if (accounts.isEmpty()) {
                     throw EtsException("这个 Token 没有可用账号")
                 }
-                val account = accounts.first()
+                val account = accounts.firstOrNull { it.usable } ?: accounts.first()
                 prefs.token = token
                 prefs.parentId = account.parentId
                 prefs.account = listOf(account.grade, account.name)
@@ -292,14 +292,22 @@ class MainActivity : AppCompatActivity() {
             try {
                 val merged = LinkedHashMap<String, Homework>()
                 var base = baseUrl
+                var lastError = ""
                 for (state in listOf("1", "2", "3")) {
-                    val (url, list) = EtsClient.homeworkList(token, parent, state)
-                    if (url.isNotEmpty()) base = url
-                    for (homework in list) {
-                        if (!merged.containsKey(homework.id)) {
-                            merged[homework.id] = homework
+                    try {
+                        val (url, list) = EtsClient.homeworkList(token, parent, state)
+                        if (url.isNotEmpty()) base = url
+                        for (homework in list) {
+                            if (!merged.containsKey(homework.id)) {
+                                merged[homework.id] = homework
+                            }
                         }
+                    } catch (error: Exception) {
+                        lastError = error.message.orEmpty()
                     }
+                }
+                if (merged.isEmpty() && lastError.isNotEmpty()) {
+                    throw EtsException(lastError)
                 }
                 baseUrl = base
                 homeworks = merged.values.toList()
