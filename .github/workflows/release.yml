@@ -37,22 +37,28 @@ jobs:
           python -m PyInstaller --version
 
       - name: Build with PyInstaller
+        shell: cmd
+        run: |
+          python -m PyInstaller --noconfirm --clean packaging\FastETS.spec > build.log 2>&1
+          type build.log
+          if errorlevel 1 exit /b 1
+
+      - name: Publish build log on failure
+        if: failure()
         shell: pwsh
         run: |
-          # GitHub turns native stderr into terminating errors in pwsh; PyInstaller
-          # writes its progress to stderr, so relax that before running it.
-          $ErrorActionPreference = "Continue"
-          $PSNativeCommandUseErrorActionPreference = $false
-          python -m PyInstaller --noconfirm --clean packaging/FastETS.spec *> build.log
-          $code = $LASTEXITCODE
-          Get-Content build.log -Tail 25
-          if ($code -ne 0) {
-            "### PyInstaller build failed (exit $code)" | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
-            '```' | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
-            Get-Content build.log -Tail 150 | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
-            '```' | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
-            exit $code
+          $body = "Build failed. Log tail:`n" + '```' + "`n"
+          if (Test-Path build.log) {
+            $body += ((Get-Content build.log -Tail 80) -join "`n")
+          } else {
+            $body += "build.log was never created"
           }
+          $body += "`n" + '```'
+          $payload = @{ body = $body } | ConvertTo-Json
+          Invoke-RestMethod -Method Post `
+            -Uri "https://api.github.com/repos/${{ github.repository }}/commits/${{ github.sha }}/comments" `
+            -Headers @{ Authorization = "Bearer ${{ secrets.GITHUB_TOKEN }}"; Accept = "application/vnd.github+json" } `
+            -Body $payload -ContentType "application/json"
 
       - name: Package zip
         shell: pwsh
