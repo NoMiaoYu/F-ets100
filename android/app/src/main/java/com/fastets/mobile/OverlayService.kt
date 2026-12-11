@@ -5,11 +5,14 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
 import android.content.Intent
+import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.provider.Settings
 import android.view.Gravity
 import android.view.MotionEvent
@@ -33,6 +36,14 @@ class OverlayService : Service() {
     private var windowManager: WindowManager? = null
     private var overlay: View? = null
     private var params: WindowManager.LayoutParams? = null
+    private var currentTitle: String = ""
+    private var currentText: String = ""
+    private var retries: Int = 0
+    private var collapsed: Boolean = false
+    private var bodyScroll: ScrollView? = null
+    private var footerView: TextView? = null
+    private var foldView: TextView? = null
+    private val handler = Handler(Looper.getMainLooper())
 
     override fun onCreate() {
         super.onCreate()
@@ -43,6 +54,8 @@ class OverlayService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_HIDE -> {
+                currentText = ""
+                handler.removeCallbacksAndMessages(null)
                 removeOverlay()
                 stopSelf()
             }
@@ -56,6 +69,7 @@ class OverlayService : Service() {
     }
 
     override fun onDestroy() {
+        handler.removeCallbacksAndMessages(null)
         removeOverlay()
         super.onDestroy()
     }
@@ -72,11 +86,40 @@ class OverlayService : Service() {
             setStroke(dp(1), 0x33FFFFFF)
         }
 
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        if (currentText.isEmpty()) return
+        handler.removeCallbacksAndMessages(null)
+        handler.postDelayed({
+            if (currentText.isNotEmpty()) showOverlay(currentTitle, currentText)
+        }, 700)
+    }
+
+    private fun setCollapsed(value: Boolean) {
+        collapsed = value
+        bodyScroll?.visibility = if (value) View.GONE else View.VISIBLE
+        footerView?.visibility = if (value) View.GONE else View.VISIBLE
+        foldView?.text = if (value) "▢" else "—"
+        val layoutParams = params ?: return
+        val view = overlay ?: return
+        layoutParams.height = if (value) {
+            WindowManager.LayoutParams.WRAP_CONTENT
+        } else {
+            (resources.displayMetrics.heightPixels * 0.55).toInt()
+        }
+        try {
+            windowManager?.updateViewLayout(view, layoutParams)
+        } catch (ignored: Exception) {
+        }
+    }
+
     private fun showOverlay(title: String, text: String) {
         if (!Settings.canDrawOverlays(this)) {
             stopSelf()
             return
         }
+        currentTitle = title
+        currentText = text
         removeOverlay()
         try {
             val manager = getSystemService(WINDOW_SERVICE) as WindowManager
@@ -91,6 +134,13 @@ class OverlayService : Service() {
                 textSize = 15f
                 setTypeface(typeface, android.graphics.Typeface.BOLD)
                 setPadding(0, dp(4), 0, dp(8))
+            }
+            foldView = TextView(this).apply {
+                this.text = "—"
+                setTextColor(0xFF9AA6C8.toInt())
+                textSize = 18f
+                setPadding(dp(10), dp(2), dp(6), dp(8))
+                setOnClickListener { setCollapsed(!collapsed) }
             }
             val closeView = TextView(this).apply {
                 this.text = "✕"
@@ -110,6 +160,7 @@ class OverlayService : Service() {
                 titleView,
                 LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             )
+            header.addView(foldView)
             header.addView(closeView)
 
             val body = TextView(this).apply {
@@ -132,14 +183,15 @@ class OverlayService : Service() {
                     1f
                 )
             )
-            root.addView(
-                TextView(this).apply {
-                    this.text = "拖动标题移动 · ✕ 关闭"
-                    setTextColor(0xFF7F8BB0.toInt())
-                    textSize = 10f
-                    setPadding(0, dp(6), 0, 0)
-                }
-            )
+            footerView = TextView(this).apply {
+                this.text = "拖动标题移动 · — 收起 · ✕ 关闭"
+                setTextColor(0xFF7F8BB0.toInt())
+                textSize = 10f
+                setPadding(0, dp(6), 0, 0)
+            }
+            root.addView(footerView)
+            bodyScroll = scroll
+            collapsed = false
 
             val screenWidth = resources.displayMetrics.widthPixels
             val screenHeight = resources.displayMetrics.heightPixels
@@ -188,8 +240,16 @@ class OverlayService : Service() {
             windowManager = manager
             overlay = root
             params = layoutParams
+            retries = 0
         } catch (error: Exception) {
-            stopSelf()
+            retries += 1
+            if (currentText.isNotEmpty() && retries <= 4) {
+                handler.postDelayed({
+                    if (currentText.isNotEmpty()) showOverlay(currentTitle, currentText)
+                }, 800)
+            } else {
+                stopSelf()
+            }
         }
     }
 

@@ -12,7 +12,7 @@ import {
   Switch,
   useSidebar,
 } from "glisse";
-import { call } from "./bridge";
+import { call, isAndroid } from "./bridge";
 import {
   IconBolt,
   IconClipboard,
@@ -52,6 +52,7 @@ export function AccountView({
   const [busy, setBusy] = useState("");
   const [status, setStatus] = useState("");
   const [hint, setHint] = useState("");
+  const android = isAndroid();
 
   useEffect(() => {
     setEtsPath(settings.ets_client_path || "");
@@ -189,6 +190,8 @@ export function AccountView({
             <p className="hero-sub">
               {logged
                 ? "已复用官方登录态。Token 只保存在本机，不会上传。"
+                : android
+                ? "用电脑版复制的 Token，或直接输入手机号密码登录。"
                 : "推荐直接从官方客户端读取 Token，不需要输入密码。"}
             </p>
           </div>
@@ -209,13 +212,17 @@ export function AccountView({
                 }
                 try {
                   await navigator.clipboard.writeText(result.token);
-                  toast("Token 已复制，粘贴到手机 FastETS 即可快捷登录");
+                  toast(
+                    android
+                      ? "Token 已复制"
+                      : "Token 已复制，粘贴到手机 FastETS 即可快捷登录"
+                  );
                 } catch {
                   toast("复制失败，请重试");
                 }
               }}
             >
-              复制 Token（手机用）
+              {android ? "复制 Token" : "复制 Token（手机用）"}
             </Button>
             <Button
               onClick={() => {
@@ -233,6 +240,7 @@ export function AccountView({
         ) : null}
       </Glass>
 
+      {!android ? (
       <Glass className="glass-card">
         <h3 className="card-title">从官方客户端读取登录态（推荐）</h3>
         <p className="card-sub">
@@ -265,6 +273,7 @@ export function AccountView({
         </div>
         {status ? <p className="card-hint">{status}</p> : null}
       </Glass>
+      ) : null}
 
       <div className="two-col">
         <Glass className="glass-card">
@@ -453,6 +462,11 @@ export function HomeworkView({
             <span className="muted">{jobMessage || "正在处理…"}</span>
           </div>
         ) : null}
+        {isAndroid() ? (
+          <p className="card-hint">
+            手机端当前可解析答案和悬浮显示；词汇直提仅支持纯选择题，包含跟读的作业请用桌面版。
+          </p>
+        ) : null}
       </Glass>
 
       <PaperPreview papers={papers} playTts={playTts} toast={toast} />
@@ -512,6 +526,15 @@ export function HomeworkView({
 }
 
 export function PaperPreview({ papers, playTts }) {
+  const [collapsed, setCollapsed] = useState(() => new Set());
+  const togglePaper = (id) => {
+    setCollapsed((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
   const list = Object.values(papers);
   if (!list.length) {
     return (
@@ -522,29 +545,45 @@ export function PaperPreview({ papers, playTts }) {
   }
   return (
     <div className="paper-list">
-      {list.map((paper) => (
-        <Glass key={paper.id} className="glass-card paper-card">
-          <h3 className="card-title">{paper.name || "作业预览"}</h3>
-          {(paper.sections || []).map((section, sectionIndex) => (
-            <div key={`${paper.id}-${sectionIndex}`} className="paper-section">
-              <div className="paper-section-head">
-                <span>{section.group_name || "未命名大题"}</span>
-                <span className="muted">
-                  {section.structure_type || ""} ·{" "}
-                  {(section.questions || []).length} 题
-                </span>
-              </div>
-              {(section.questions || []).map((question) => (
-                <PaperQuestion
-                  key={`${sectionIndex}-${question.order}-${question.kind}`}
-                  question={question}
-                  playTts={playTts}
-                />
-              ))}
+      {list.map((paper) => {
+        const isCollapsed = collapsed.has(paper.id);
+        const total = (paper.sections || []).reduce(
+          (sum, section) => sum + (section.questions || []).length,
+          0
+        );
+        return (
+          <Glass key={paper.id} className="glass-card paper-card">
+            <div className="paper-card-head">
+              <h3 className="card-title">{paper.name || "作业预览"}</h3>
+              <Button size="sm" onClick={() => togglePaper(paper.id)}>
+                {isCollapsed ? `展开（${total} 题）` : "收起"}
+              </Button>
             </div>
-          ))}
-        </Glass>
-      ))}
+            {isCollapsed ? (
+              <p className="muted">答案已收起，点“展开”查看。</p>
+            ) : (
+              (paper.sections || []).map((section, sectionIndex) => (
+                <div key={`${paper.id}-${sectionIndex}`} className="paper-section">
+                  <div className="paper-section-head">
+                    <span>{section.group_name || "未命名大题"}</span>
+                    <span className="muted">
+                      {section.structure_type || ""} ·{" "}
+                      {(section.questions || []).length} 题
+                    </span>
+                  </div>
+                  {(section.questions || []).map((question) => (
+                    <PaperQuestion
+                      key={`${sectionIndex}-${question.order}-${question.kind}`}
+                      question={question}
+                      playTts={playTts}
+                    />
+                  ))}
+                </div>
+              ))
+            )}
+          </Glass>
+        );
+      })}
     </div>
   );
 }
@@ -961,6 +1000,11 @@ export function VoiceView({ settings, onSave, toast, addLog }) {
 }
 
 /* ----------------------------------------------------------------- settings */
+const THEME_ITEMS = [
+  { value: "miuix", label: "Miuix", desc: "MIUI 白色大卡片" },
+  { value: "material", label: "Material", desc: "Material You 浅紫" },
+];
+
 export function SettingsView({ settings, onSave, toast, addLog }) {
   const [form, setForm] = useState({ ...settings });
   const [busy, setBusy] = useState("");
@@ -968,6 +1012,7 @@ export function SettingsView({ settings, onSave, toast, addLog }) {
   useEffect(() => setForm({ ...settings }), [settings]);
   const update = (key, value) => setForm((prev) => ({ ...prev, [key]: value }));
   const ratio = Number(form.target_score_ratio ?? 0.95);
+  const theme = form.theme === "material" ? "material" : "miuix";
 
   const save = async () => {
     setBusy("save");
@@ -991,6 +1036,30 @@ export function SettingsView({ settings, onSave, toast, addLog }) {
 
   return (
     <div className="page-inner">
+      <Glass className="glass-card">
+        <h3 className="card-title">外观主题</h3>
+        <p className="card-sub">Miuix 和 Material 两套风格，保存后立即生效。</p>
+        <div className="theme-picker">
+          {THEME_ITEMS.map((item) => (
+            <button
+              key={item.value}
+              type="button"
+              className={`theme-choice ${theme === item.value ? "active" : ""}`}
+              onClick={() => update("theme", item.value)}
+            >
+              <span className={`theme-swatch swatch-${item.value}`}>
+                <i />
+                <i />
+              </span>
+              <span className="theme-choice-text">
+                <b>{item.label}</b>
+                <small>{item.desc}</small>
+              </span>
+            </button>
+          ))}
+        </div>
+      </Glass>
+
       <Glass className="glass-card">
         <h3 className="card-title">提交与控分</h3>
         <div className="switch-row">

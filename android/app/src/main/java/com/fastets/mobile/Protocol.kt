@@ -16,6 +16,8 @@ import kotlin.random.Random
 
 class EtsException(message: String) : Exception(message)
 
+class DeviceBindRequired(message: String) : Exception(message)
+
 data class Account(
     val id: String,
     val parentId: String,
@@ -76,6 +78,13 @@ object EtsClient {
     }
 
     suspend fun post(route: String, params: JSONObject): JSONObject =
+        postRaw(route, params).optJSONObject("body") ?: JSONObject()
+
+    private suspend fun postRaw(
+        route: String,
+        params: JSONObject,
+        allowCodes: Set<Int> = setOf(0)
+    ): JSONObject =
         withContext(Dispatchers.IO) {
             val timestamp = System.currentTimeMillis() / 1000
             val payload = JSONArray().put(
@@ -113,14 +122,60 @@ object EtsClient {
                     JSONObject(text)
                 } ?: throw EtsException("接口返回格式不正确")
                 val code = root.optInt("code", 0)
-                if (code != 0) {
+                if (code != 0 && code !in allowCodes) {
                     throw EtsException(
                         root.optString("msg").ifEmpty { "code=$code" } + " ($route)"
                     )
                 }
-                root.optJSONObject("body") ?: JSONObject()
+                root
             }
         }
+
+    suspend fun login(phone: String, password: String, deviceCode: String): String {
+        val params = JSONObject()
+            .put("sn", "test")
+            .put("phone", phone)
+            .put("password", password)
+            .put("device_code", deviceCode)
+            .put("device_name", "DESKTOP")
+            .put("version", "3")
+            .put("local_ip", "127.0.0.1")
+            .put("system", "4")
+            .put("global_client_version", "5.4.5")
+            .put("sign_response", 1)
+        val root = postRaw("user/login", params, setOf(0, 30014))
+        if (root.optInt("code", 0) == 30014) {
+            throw DeviceBindRequired(root.optString("msg").ifEmpty { "设备需要绑定验证" })
+        }
+        return tokenFrom(root, "user/login")
+    }
+
+    suspend fun bindDevice(phone: String, password: String, deviceCode: String): String {
+        val params = JSONObject()
+            .put("sn", "test")
+            .put("phone", phone)
+            .put("email", "")
+            .put("password", password)
+            .put("code", "0")
+            .put("version", "2")
+            .put("device_name", "1337")
+            .put("device_code", deviceCode)
+            .put("local_ip", "127.0.0.1")
+            .put("system", "4")
+            .put("global_client_version", "5.4.5")
+            .put("sign_response", 1)
+        val root = postRaw("user/rebind-code", params)
+        return tokenFrom(root, "user/rebind-code")
+    }
+
+    private fun tokenFrom(root: JSONObject, route: String): String {
+        val body = root.optJSONObject("body") ?: JSONObject()
+        val token = body.optString("token")
+        if (token.isEmpty()) {
+            throw EtsException("登录成功但服务端未返回 token ($route)")
+        }
+        return token
+    }
 
     suspend fun accounts(token: String): List<Account> {
         val params = commonParams(token).put("version", "3")
@@ -198,6 +253,52 @@ object EtsClient {
         params.put("homework_id", row.optString("id"))
         params.put("parent_account_id", parentAccountId)
         return post("g/homework/struct", params)
+    }
+
+    suspend fun submitWord(
+        token: String,
+        homeworkId: String,
+        resourceId: String,
+        detail: JSONArray,
+        unitCode: String,
+        useTime: Int,
+        seqId: String,
+        parentAccountId: String
+    ): JSONObject {
+        val params = commonParams(token)
+        params.put("detail", detail)
+        params.put("homework_id", homeworkId.toLongOrNull() ?: homeworkId)
+        params.put("resource_id", resourceId)
+        params.put("type", 6)
+        params.put("use_time", useTime)
+        params.put("mark_service", 1)
+        params.put("seq_id", seqId)
+        if (unitCode.isNotEmpty()) {
+            params.put("source", 1)
+            params.put("unit_code", unitCode)
+        }
+        if (parentAccountId.isNotEmpty()) {
+            params.put("parent_account_id", parentAccountId)
+        }
+        return post("g/homework/score-sync", params)
+    }
+
+    suspend fun ossUploadConfig(token: String): JSONObject {
+        val params = commonParams(token)
+        params.put("use_https", 1)
+        params.put("use_homework_privilege", 1)
+        return post("p1/student/config/config/ossEvaluateUploadStsToken", params)
+    }
+
+    suspend fun wordScoreDetail(
+        token: String,
+        homeworkId: String,
+        resourceId: String
+    ): JSONObject {
+        val params = commonParams(token)
+        params.put("homework_id", homeworkId.toLongOrNull() ?: homeworkId)
+        params.put("resource_id", resourceId)
+        return post("g/homework/score-detail", params)
     }
 
     suspend fun download(url: String, target: File) = withContext(Dispatchers.IO) {

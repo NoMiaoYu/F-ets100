@@ -1,25 +1,36 @@
-# FastETS Windows · 易听说作业助手
+# FastETS · Windows + Android 易听说作业助手
 
-> **本项目由 AI（Qoder）生成与修改。** 代码、文档与结论均可能包含错误，请在使用前自行审查，并自行承担使用风险。
->
-> **仅供学习、研究与技术交流，严禁用于任何正式考试、竞赛或其他违规场景。** 详见下方《免责声明》。
-
-一个运行在 Windows 上的 E听说（ETS100）辅助工具：通过协议与官方客户端通信，复用已登录的 Token，解析作业题目，生成朗读音频并提交答案；可选把答案浮层显示在 E听说 客户端中。
+一个跨平台的 E听说（ETS100）作业辅助工具：**Windows 桌面端**负责完整解析、语音合成与提交，**Android 手机端**负责登录、解析、悬浮答案，并可直接完成同步词汇作业（含单词跟读）。
 
 本项目基于开源项目 **FastETS**（MIT License）修改与扩展，保留其协议实现与许可证。
 
 ## 功能
 
+### Windows 桌面端
+
 - **复用官方登录**：从正在运行的 E听说 客户端（CEF，CDP 端口 10086）读取 Token 与当前 E 卡，不需要输入密码，也不读取密码。
 - **自动解析作业**：下载、解密并解析资源包（`content.json` + 官方卷面），支持模仿朗读、听选信息、听独白、角色扮演、询问信息、信息转述、短文跟读等题型。
-- **同步词汇**：支持 `first_column_id=127` 的词汇训练作业（听音选义 + 单词跟读），答案来自 `g/homework/struct`，通过 `g/homework/score-sync` 提交。
+- **同步词汇**：听音选义 + 单词跟读，答案来自 `g/homework/struct`，通过 `g/homework/score-sync` 提交。
 - **语音作答**：Edge TTS 合成 → 16 kHz 单声道 MP3 → Speex → 评分 XML → OSS 上传 → `m/audio/sync-v2` 提交。
-- **控分**：目标得分比例（例如 90%）、跳过最后 N 题、按段跟读、题型评分类别自动匹配。
-- **答案预览与试听**：在桌面界面查看每题答案并试听。
-- **答案注入**：把答案浮层显示在 E听说 客户端窗口内，可拖动、收起，并提供“快进 / 尝试跳过”按钮。
-- **演练模式**：默认只合成音频，不上传、不提交，适合先验证流程。
-- **Liquid Glass 界面**：桌面端使用 [Glisse](https://glisse.kelvinzhang.ca) 的液态玻璃组件重建。
-- **本地语音克隆（可选）**：MiniMax 云端克隆，或对接自建的 OpenAI 兼容 TTS 服务（如 GPT-SoVITS、CosyVoice）。
+- **控分**：目标得分比例、跳过最后 N 题、按段跟读、题型评分类别自动匹配。
+- **答案预览与试听**，以及把答案浮层显示在 E听说 客户端窗口内。
+- **演练模式**：默认只合成音频，不上传、不提交。
+- **界面**：桌面端使用 [Glisse](https://glisse.kelvinzhang.ca) 液态玻璃组件。
+- **本地语音克隆（可选）**：MiniMax 云端克隆，或对接自建的 OpenAI 兼容 TTS 服务。
+
+### Android 手机端
+
+- **原生 Compose 界面**，内置 **Miuix / Material** 两套主题，设置里可切换；支持跟随系统 / 浅色 / 深色，以及 9 种主题色。
+- **三种登录方式**：
+  1. 电脑端「账号 → 复制 Token」，手机粘贴导入。
+  2. 手机号 + 密码登录（设备需要验证时自动尝试绑定）。
+  3. LSPosed 只读模块：在 LSPosed 中只勾选 E听说，强制停止并重开 E听说后自动把 Token 交给主应用。
+- **作业列表与解析**：词汇选择题、口语资源包都能解析并预览答案。
+- **悬浮答案**：显示在其他应用上层，可拖动、收起、展开。
+- **同步词汇直提**：选择题 + 单词跟读。跟读链路为 Edge 神经语音（系统 TTS 兜底）→ MP3 → OSS → 评分 XML → `g/homework/score-sync`。
+- **演练模式默认开启**，真实提交前会再次确认。
+- **LSPosed 模块只读**：仅作用于 `com.ets100.secondary`，不改官方数据、不需要密码，可随时禁用或卸载。
+- 整卷口语作业的手机端直提仍在开发中，请用桌面端完成。
 
 ## 免责声明
 
@@ -29,8 +40,11 @@
 4. **账号与数据安全。** Token、录制的音频等数据仅保存在本机；请勿将 Token、密码、录音、日志上传到任何公开位置。
 5. **软件按“现状”提供。** 不提供任何明示或暗示的担保；接口随时可能变更导致不可用。
 6. **删除义务。** 如不同意以上条款，请立即停止使用并删除本项目及其全部副本。
+7. **AI 生成与修改。** 本项目的代码、文档与结论由 AI（Qoder）生成与修改，可能包含错误，请在使用前自行审查并自行承担使用风险。
 
 ## 使用方法
+
+### Windows
 
 > 需要 Windows、Python 3.13（或 3.11+）、FFmpeg（含 libspeex）。
 
@@ -48,26 +62,37 @@
 5. 在设置中调整语速、目标得分比例、跳过最后 N 题。**演练模式默认开启**，确认流程无误后关闭它才会真实提交。
 6. 点击“完成作业”。真实提交前会弹出确认框；提交结果以 E听说 客户端内的分数为准。
 
-## 手机端（Android，实验性）
+### Android
 
-- 从 Releases 里下载 `FastETS-Mobile.apk`（与 Windows 版在同一个 Release），在手机上安装（需允许安装未知来源应用）。
-- 打开桌面 FastETS 的“账号”页，点 **复制 Token（手机用）**。
-- 在手机 App 里粘贴 Token → 登录 → 选作业 → **查看答案** → **悬浮显示**。
-- 悬浮窗需要“显示在其他应用上层”权限；它会覆盖在官方 E听说 App 上方，可拖动标题移动。
-- 手机端目前只展示答案，不提交成绩；词汇与口语资源包都会解析。
+> 需要 Android 12 及以上，授予“显示在其他应用上层”权限。
+
+1. 从 Releases 下载 `FastETS-Mobile.apk` 安装。
+2. 登录：粘贴电脑端复制的 Token，或使用手机号密码；也可以安装 `FastETS-Xposed.apk` 并在 LSPosed 中只勾选 E听说。
+3. 选作业 → **解析选中作业** → **显示答案**（悬浮窗）。
+4. 要直接完成同步词汇作业：关闭演练模式后点“完成作业”，选择题会提交选项，跟读题会合成语音并回传。
+
+Release 里同时提供三个文件：
+
+- `FastETS-Windows-x64.zip`：Windows 免安装版
+- `FastETS-Mobile.apk`：Android 主应用
+- `FastETS-Xposed.apk`：LSPosed 只读模块
 
 ## 目录结构
 
 ```
-app/
+app/                 # Windows 桌面端（Python）
   fastets/
-    core/       # 协议、解析、TTS、提交、CDP 会话
-    voice/      # Edge / MiniMax / OpenAI 兼容 TTS
-    ui/         # pywebview 桌面界面与桥接
-    jobs/       # 后台任务
-  tests/        # 自检脚本
-  docs/         # 协议笔记
-  packaging/    # 打包脚本
+    core/            # 协议、解析、TTS、提交、CDP 会话
+    voice/           # Edge / MiniMax / OpenAI 兼容 TTS
+    ui/              # pywebview 桌面界面与桥接
+    jobs/            # 后台任务
+  tests/             # 自检脚本
+  docs/              # 协议笔记
+  packaging/         # 打包脚本
+android/             # Android 主应用（Kotlin + Compose）
+  app/               # Miuix / Material 界面、协议、解析、TTS、OSS、提交
+  xposed/            # LSPosed 只读模块
+ui-react/            # 桌面端前端源码
 ```
 
 本地缓存与配置默认位于 `%APPDATA%\FastETS`，不会写入仓库。
@@ -78,6 +103,10 @@ app/
 - **[laststudio/Fuck_ets100](https://github.com/laststudio/Fuck_ets100)** — 提供了客户端答案提取与自动完成的思路参考。
 - **ETSToolbox、HwlloETS、ETSHelper、FuckETS / ets-helper** 等社区项目 — 提供了注入、虚拟麦克风与 TTS 朗读方向的早期探索。
 - **Edge TTS**、**MiniMax**、**FFmpeg / libspeex**、**pywebview**、**requests**、**aiohttp** — 本项目使用的开源组件与服务。
+- **[i-am-dhruv/edge-tts-kotlin](https://github.com/i-am-dhruv/edge-tts-kotlin)**（MIT）— Android 端 Edge 神经语音与 `Sec-MS-GEC` v2。
+- **[naman14/TAndroidLame](https://github.com/naman14/TAndroidLame)** — Android 原生 LAME MP3 编码。
+- **[compose-miuix-ui/miuix](https://github.com/compose-miuix-ui/miuix)**（Apache-2.0）— Miuix 组件库。
+- **[chenaizhang/KernelSU-Style-UI-Kit](https://github.com/chenaizhang/KernelSU-Style-UI-Kit)** — Miuix / Material 双风格的视觉参考。
 
 感谢上述项目与作者。若本项目参考了你的工作但未列出，请通过下方邮箱告知。
 

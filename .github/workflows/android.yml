@@ -4,6 +4,7 @@ on:
   push:
     tags:
       - "android-v*"
+      - "v*"
   workflow_dispatch:
 
 permissions:
@@ -27,7 +28,7 @@ jobs:
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: "17"
+          java-version: "21"
 
       - name: Install Android platform
         env:
@@ -36,31 +37,51 @@ jobs:
         run: |
           SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
           yes | "$SDKMANAGER" --licenses > /dev/null || true
-          "$SDKMANAGER" "platforms;android-34" "build-tools;34.0.0"
+          "$SDKMANAGER" "platforms;android-37.0" "build-tools;37.0.0"
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: "8.9"
+          gradle-version: "9.7.1"
 
-      - name: Build debug APK
-        run: gradle assembleDebug --no-daemon --stacktrace
+      - name: Build debug APKs
+        run: gradle :app:assembleDebug :xposed:assembleDebug --no-daemon --stacktrace
 
-      - name: Rename APK
-        run: cp app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/debug/FastETS-Mobile.apk
+      - name: Rename APKs
+        run: |
+          cp app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/debug/FastETS-Mobile.apk
+          cp xposed/build/outputs/apk/debug/xposed-debug.apk app/build/outputs/apk/debug/FastETS-Xposed.apk
 
-      - name: Publish APK
+      - name: Append APKs to unified release
+        if: startsWith(github.ref_name, 'v')
         uses: softprops/action-gh-release@v2
         with:
-          files: android/app/build/outputs/apk/debug/FastETS-Mobile.apk
+          files: |
+            android/app/build/outputs/apk/debug/FastETS-Mobile.apk
+            android/app/build/outputs/apk/debug/FastETS-Xposed.apk
+          fail_on_unmatched_files: true
+
+      - name: Publish standalone Android release
+        if: startsWith(github.ref_name, 'android-v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            android/app/build/outputs/apk/debug/FastETS-Mobile.apk
+            android/app/build/outputs/apk/debug/FastETS-Xposed.apk
+          fail_on_unmatched_files: true
           name: FastETS Mobile ${{ github.ref_name }}
           body: |
             > **本项目由 AI（Qoder）生成与修改。** APK 仅供学习、研究与技术交流；请自行审查并承担使用风险。
 
-            安卓端只展示答案，不自动提交成绩。需要：
-            - Android 8.0 及以上
+            安卓端使用原生 Compose（Miuix / Material 两套主题），支持深色模式与主题色。需要：
+            - Android 12 及以上
             - 悬浮窗权限（显示在其他应用上层）
-            - 从 FastETS 桌面端复制的 E听说 Token（快捷登录）
+            - 登录：电脑端复制的 E听说 Token、手机号密码，或 LSPosed 模块自动读取
+            - 跟读：Edge 神经语音（系统 TTS 兜底）→ MP3 → OSS → 评分 XML
+
+            两个 APK：
+            - `FastETS-Mobile.apk`：主应用
+            - `FastETS-Xposed.apk`：LSPosed 只读模块，仅作用于 E听说，读取登录 Token，不修改官方数据
 
             侵权联系：no.miaoyu@gmail.com
           generate_release_notes: true

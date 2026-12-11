@@ -18,7 +18,6 @@ import {
   Toolbar,
   ToolbarTitle,
 } from "glisse";
-import Backdrop from "./Backdrop";
 import { AccountView, HomeworkView, LogView, SettingsView, VoiceView } from "./views";
 import { AccountPicker, AnswerPicker, ConfirmDialog, DisclaimerModal } from "./dialogs";
 import { call, isDesktop, whenReady } from "./bridge";
@@ -74,7 +73,7 @@ export default function App() {
   const [homeworks, setHomeworks] = useState([]);
   const [selected, setSelected] = useState(new Set());
   const [papers, setPapers] = useState({});
-  const [statusFilter, setStatusFilter] = useState("1");
+  const [statusFilter, setStatusFilter] = useState("all");
 
   const [logs, setLogs] = useState([]);
   const [progress, setProgress] = useState(0);
@@ -432,10 +431,18 @@ export default function App() {
         : "MiniMax 未克隆"
       : "OpenAI 兼容";
 
+  const theme = settings.theme === "material" ? "material" : "miuix";
+
+  useEffect(() => {
+    const root = document.documentElement;
+    root.dataset.theme = "light";
+    root.dataset.skin = theme;
+    root.style.colorScheme = "light";
+  }, [theme]);
+
   if (desktopError) {
     return (
-      <div className="app" data-theme="dark">
-        <Backdrop />
+      <div className={`app skin-${theme}`} data-theme="light">
         <div className="center-screen">
           <Glass className="glass-card center-card">
             <h2>FastETS</h2>
@@ -447,8 +454,7 @@ export default function App() {
   }
 
   return (
-    <div className="app" data-theme="dark">
-      <Backdrop />
+    <div className={`app skin-${theme}`} data-theme="light">
       <SidebarProvider defaultOpen className="shell">
         <Sidebar collapsible="icon">
           <SidebarHeader>
@@ -598,6 +604,20 @@ export default function App() {
           </ScrollArea>
         </SidebarInset>
       </SidebarProvider>
+
+      <nav className="mobile-nav" aria-label="主导航">
+        {NAV.map((item) => (
+          <button
+            key={item.id}
+            type="button"
+            className={view === item.id ? "active" : ""}
+            onClick={() => setView(item.id)}
+          >
+            {item.icon}
+            <span>{item.label}</span>
+          </button>
+        ))}
+      </nav>
 
       <DisclaimerModal
         data={disclaimer}
