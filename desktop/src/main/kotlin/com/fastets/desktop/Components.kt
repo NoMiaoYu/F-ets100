@@ -76,8 +76,12 @@ fun appMuted(): Color =
     else MaterialTheme.colorScheme.onSurfaceVariant
 
 @Composable
-fun AppLargeTitle(title: String, subtitle: String? = null) {
-    Column(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 8.dp)) {
+fun AppLargeTitle(
+    title: String,
+    subtitle: String? = null,
+    modifier: Modifier = Modifier
+) {
+    Column(modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 8.dp)) {
         AppText(title, fontSize = 30.sp, fontWeight = FontWeight.SemiBold)
         if (!subtitle.isNullOrBlank()) {
             Spacer(Modifier.height(4.dp))

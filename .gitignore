@@ -21,3 +21,6 @@ android/.gradle/
 android/app/build/
 android/local.properties
 *.apk
+
+desktop/.gradle/
+desktop/build/
