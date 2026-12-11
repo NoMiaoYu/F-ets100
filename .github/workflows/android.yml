@@ -45,12 +45,11 @@ jobs:
           gradle-version: "9.7.1"
 
       - name: Build debug APKs
-        run: gradle :app:assembleDebug :xposed:assembleDebug --no-daemon --stacktrace
+        run: gradle :app:assembleDebug --no-daemon --stacktrace
 
       - name: Rename APKs
         run: |
           cp app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/debug/FastETS-Mobile.apk
-          cp xposed/build/outputs/apk/debug/xposed-debug.apk app/build/outputs/apk/debug/FastETS-Xposed.apk
 
       - name: Append APKs to unified release
         if: startsWith(github.ref_name, 'v')
@@ -58,7 +57,6 @@ jobs:
         with:
           files: |
             android/app/build/outputs/apk/debug/FastETS-Mobile.apk
-            android/app/build/outputs/apk/debug/FastETS-Xposed.apk
           fail_on_unmatched_files: true
 
       - name: Publish standalone Android release
@@ -67,7 +65,6 @@ jobs:
         with:
           files: |
             android/app/build/outputs/apk/debug/FastETS-Mobile.apk
-            android/app/build/outputs/apk/debug/FastETS-Xposed.apk
           fail_on_unmatched_files: true
           name: FastETS Mobile ${{ github.ref_name }}
           body: |
@@ -79,9 +76,7 @@ jobs:
             - 登录：电脑端复制的 E听说 Token、手机号密码，或 LSPosed 模块自动读取
             - 跟读：Edge 神经语音（系统 TTS 兜底）→ MP3 → OSS → 评分 XML
 
-            两个 APK：
-            - `FastETS-Mobile.apk`：主应用
-            - `FastETS-Xposed.apk`：LSPosed 只读模块，仅作用于 E听说，读取登录 Token，不修改官方数据
+            `FastETS-Mobile.apk` 同时是 LSPosed 模块：装有 LSPosed 时在模块列表启用它，作用域只选 E听说；没装则 App 会提示不支持。
 
             侵权联系：no.miaoyu@gmail.com
           generate_release_notes: true

@@ -46,6 +46,20 @@ class Homework(val raw: JSONObject) {
 }
 
 object EtsClient {
+    private val TEMPLATE_KEYS = listOf(
+        "system",
+        "is_zk_pad",
+        "global_client_version",
+        "use_https",
+        "use_homework_privilege",
+        "ets_app",
+        "sign_response"
+    )
+
+    /** Params captured from a real ETS request, so we talk to the server the
+     *  same way the official app does. */
+    var paramTemplate: JSONObject? = null
+
     private const val BASE = "https://api.ets100.com"
     private const val PID = "grlx"
     private const val SECRET = "555ffbe95ccf4e9535a110170b445ab8"
@@ -65,9 +79,7 @@ object EtsClient {
     fun commonParams(token: String): JSONObject {
         val sn = System.currentTimeMillis().toString() +
             Random.nextInt(0, 10_000_000).toString().padStart(7, '0')
-        return JSONObject()
-            .put("sn", sn)
-            .put("token", token)
+        val params = JSONObject()
             .put("system", 2)
             .put("is_zk_pad", 0)
             .put("global_client_version", CLIENT_VERSION)
@@ -75,6 +87,13 @@ object EtsClient {
             .put("use_homework_privilege", 1)
             .put("ets_app", 0)
             .put("sign_response", 2)
+        val template = paramTemplate
+        if (template != null) {
+            for (key in TEMPLATE_KEYS) {
+                if (template.has(key)) params.put(key, template.opt(key))
+            }
+        }
+        return params.put("sn", sn).put("token", token)
     }
 
     suspend fun post(route: String, params: JSONObject): JSONObject =
@@ -177,9 +196,45 @@ object EtsClient {
         return token
     }
 
+    private val PARAM_VARIANTS = listOf(
+        JSONObject().put("system", 2).put("ets_app", 0).put("sign_response", 2),
+        JSONObject().put("system", 2).put("ets_app", 1).put("sign_response", 2),
+        JSONObject().put("system", 1).put("ets_app", 1).put("sign_response", 2),
+        JSONObject().put("system", 4).put("ets_app", 0).put("sign_response", 1)
+    )
+
+    /**
+     * Reads the E-cards of a token. The official app sends its own parameter
+     * set, and a token captured from the phone can be rejected when we send
+     * the desktop flavour, so every known variant is tried until one works.
+     */
     suspend fun accounts(token: String): List<Account> {
-        val params = commonParams(token).put("version", "3")
-        val body = post("m/ecard/list", params)
+        val previous = paramTemplate
+        val candidates = mutableListOf<JSONObject>()
+        if (previous != null) candidates.add(previous)
+        candidates.addAll(PARAM_VARIANTS)
+        var lastError: Exception? = null
+        for ((index, variant) in candidates.withIndex()) {
+            paramTemplate = variant
+            val desc = "system=${variant.opt("system")} ets_app=${variant.opt("ets_app")} " +
+                "sign_response=${variant.opt("sign_response")} " +
+                "client=${variant.opt("global_client_version")}"
+            try {
+                val body = post("m/ecard/list", commonParams(token).put("version", "3"))
+                val parsed = parseAccounts(body)
+                android.util.Log.w("FastETSX", "validate #$index [$desc] -> ok accounts=${parsed.size}")
+                if (parsed.isNotEmpty()) return parsed
+                lastError = EtsException("这个 Token 没有可用账号")
+            } catch (error: Exception) {
+                android.util.Log.w("FastETSX", "validate #$index [$desc] -> fail ${error.message}")
+                lastError = error
+            }
+        }
+        paramTemplate = previous
+        throw lastError ?: EtsException("账号读取失败")
+    }
+
+    private fun parseAccounts(body: JSONObject): List<Account> {
         val keys = body.keys()
         val result = mutableListOf<Account>()
         while (keys.hasNext()) {

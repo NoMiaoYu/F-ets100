@@ -92,16 +92,30 @@ class FastetsViewModel(app: Application) : AndroidViewModel(app) {
         private set
     var xposedStatus by mutableStateOf(prefs.xposedStatus)
         private set
+    var lspStatus by mutableStateOf(LspStatus.detect(app))
+        private set
     val logs = mutableStateListOf<LogEntry>()
 
     val skin: Skin
         get() = if (settings.optString("theme") == "material") Skin.Material else Skin.Miuix
 
     init {
+        applyRequestParams()
         if (loggedIn) refresh("all")
     }
 
+    private fun applyRequestParams() {
+        val raw = prefs.requestParams
+        if (raw.isEmpty()) return
+        try {
+            EtsClient.paramTemplate = JSONObject(raw)
+        } catch (ignored: Exception) {
+        }
+    }
+
     fun onResume() {
+        applyRequestParams()
+        lspStatus = LspStatus.detect(getApplication())
         val status = prefs.xposedStatus
         if (status.isNotEmpty() && status != lastXposedStatus) {
             lastXposedStatus = status
@@ -142,14 +156,44 @@ class FastetsViewModel(app: Application) : AndroidViewModel(app) {
         selected = if (selected.contains(id)) selected - id else selected + id
     }
 
+    private var lastAccountError = ""
+
+    private suspend fun resolveAccount(): Boolean {
+        return try {
+            val accounts = EtsClient.accounts(prefs.token)
+            val usable = accounts.filter { it.usable }.ifEmpty { accounts }
+            val picked = usable.firstOrNull()
+            if (picked == null) {
+                lastAccountError = "这个 Token 没有可用 E 卡"
+                false
+            } else {
+                prefs.parentId = picked.parentId
+                prefs.account = picked.name
+                prefs.grade = picked.grade
+                account = picked.name
+                grade = picked.grade
+                true
+            }
+        } catch (error: Exception) {
+            lastAccountError = error.message ?: "未知错误"
+            false
+        }
+    }
+
     fun refresh(value: String = filter) {
-        if (!prefs.isLoggedIn()) {
+        if (prefs.token.isEmpty()) {
             toast = "请先登录"
             return
         }
         filter = value
         viewModelScope.launch {
             busy = "homework"
+            if (prefs.parentId.isEmpty() && !resolveAccount()) {
+                toast = "读取账号失败：$lastAccountError"
+                log("读取账号失败：$lastAccountError", "error")
+                busy = ""
+                return@launch
+            }
             val states = if (value == "all") listOf("1", "2", "3") else listOf(value)
             val merged = LinkedHashMap<String, HomeworkItem>()
             var baseUrl = ""
@@ -260,11 +304,15 @@ class FastetsViewModel(app: Application) : AndroidViewModel(app) {
         }
         viewModelScope.launch {
             busy = "login"
-            try {
-                finishLogin(token, EtsClient.accounts(token))
-            } catch (error: Exception) {
-                toast = "登录失败：${error.message}"
-                log("Token 登录失败：${error.message}", "error")
+            prefs.token = token
+            lastToken = token
+            loggedIn = true
+            applyRequestParams()
+            if (resolveAccount()) {
+                log("Token 已导入：${prefs.grade} ${prefs.account}".trim())
+            } else {
+                toast = "Token 已保存，但读取账号失败：$lastAccountError"
+                log("Token 已保存，读取账号失败：$lastAccountError", "warn")
             }
             busy = ""
         }

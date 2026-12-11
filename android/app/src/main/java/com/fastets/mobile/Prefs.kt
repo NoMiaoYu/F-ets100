@@ -73,6 +73,10 @@ class Prefs(context: Context) {
         get() = sp.getString("xposed_status", "").orEmpty()
         set(value) = sp.edit().putString("xposed_status", value).apply()
 
+    var requestParams: String
+        get() = sp.getString("request_params", "").orEmpty()
+        set(value) = sp.edit().putString("request_params", value).apply()
+
     fun settings(): JSONObject {
         val defaults = JSONObject(SettingsDefaults.JSON)
         val stored = settingsJson
@@ -94,7 +98,7 @@ class Prefs(context: Context) {
         settingsJson = value.toString()
     }
 
-    fun isLoggedIn(): Boolean = token.isNotEmpty() && parentId.isNotEmpty()
+    fun isLoggedIn(): Boolean = token.isNotEmpty()
 
     fun clearAuth() {
         sp.edit()

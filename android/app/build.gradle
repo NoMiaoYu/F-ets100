@@ -60,4 +60,5 @@ dependencies {
     implementation 'net.lingala.zip4j:zip4j:2.11.5'
     implementation(name: 'TAndroidLame-1.1', ext: 'aar')
     implementation 'com.github.i-am-dhruv:edge-tts-kotlin:v1.0.0'
+    compileOnly 'de.robv.android.xposed:api:82'
 }

@@ -77,8 +77,7 @@ jobs:
             本 Release 同时包含：
 
             - `FastETS-Windows-x64.zip`：Windows 免安装版，解压后运行 `FastETS.exe`
-            - `FastETS-Mobile.apk`：Android 主应用（原生 Compose，Miuix / Material 两套主题）
-            - `FastETS-Xposed.apk`：LSPosed 只读模块，仅作用于 E听说
+            - `FastETS-Mobile.apk`：Android 主应用（原生 Compose，Miuix / Material 两套主题），同时内置 LSPosed 只读模块
 
             - 默认开启演练模式（不提交）
             - 侵权联系：no.miaoyu@gmail.com

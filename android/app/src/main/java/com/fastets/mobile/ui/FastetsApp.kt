@@ -631,11 +631,13 @@ private fun AccountScreen(vm: FastetsViewModel) {
                     AppIconBadge(Icons.Rounded.Extension, appPrimary())
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
-                        AppText("LSPosed 模块", fontSize = 14.sp, fontWeight = FontWeight.Medium)
                         AppText(
-                            vm.xposedStatus.ifEmpty {
-                                "尚未收到模块状态。请在 LSPosed 只勾选 E 听说，然后强制停止并重开 E 听说。"
-                            },
+                            "LSPosed 模块（已内置）",
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                        AppText(
+                            vm.xposedStatus.ifEmpty { vm.lspStatus },
                             fontSize = 11.sp,
                             color = appMuted()
                         )
