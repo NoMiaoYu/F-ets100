@@ -15,7 +15,7 @@
 - **控分**：目标得分比例、跳过最后 N 题、按段跟读、题型评分类别自动匹配。
 - **答案预览与试听**，以及把答案浮层显示在 E听说 客户端窗口内。
 - **演练模式**：默认只合成音频，不上传、不提交。
-- **界面**：桌面端使用 [Glisse](https://glisse.kelvinzhang.ca) 液态玻璃组件。
+- **界面**：新的原生桌面界面使用 Compose Multiplatform + **Miuix / Material** 组件（与安卓端同一套设计），支持深色模式与主题色；旧的 pywebview + Glisse 界面仍保留。
 - **本地语音克隆（可选）**：MiniMax 云端克隆，或对接自建的 OpenAI 兼容 TTS 服务。
 
 ### Android 手机端
@@ -62,6 +62,19 @@
 5. 在设置中调整语速、目标得分比例、跳过最后 N 题。**演练模式默认开启**，确认流程无误后关闭它才会真实提交。
 6. 点击“完成作业”。真实提交前会弹出确认框；提交结果以 E听说 客户端内的分数为准。
 
+### Windows 原生界面（Miuix / Material）
+
+```bash
+# 1. 启动本地 API（复用现有 Python 核心）
+python app/run_api.py
+
+# 2. 启动原生桌面界面
+cd desktop
+gradle run
+```
+
+界面通过本地 HTTP JSON API 调用核心，作业、账号、设置、日志四页与安卓端一致。
+
 ### Android
 
 > 需要 Android 12 及以上，授予“显示在其他应用上层”权限。
@@ -91,7 +104,8 @@ app/                 # Windows 桌面端（Python）
 android/             # Android 主应用（Kotlin + Compose）
   app/               # Miuix / Material 界面、协议、解析、TTS、OSS、提交
   xposed/            # LSPosed 只读模块
-ui-react/            # 桌面端前端源码
+ui-react/            # 旧版 pywebview 桌面界面源码
+desktop/             # 新的原生桌面界面（Compose Multiplatform，Miuix / Material）
 ```
 
 本地缓存与配置默认位于 `%APPDATA%\FastETS`，不会写入仓库。
