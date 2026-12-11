@@ -39,6 +39,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -281,9 +283,25 @@ private fun App(onExit: () -> Unit) {
     val keyColor = settings.optLong("key_color", 0xFF3478F6L).toInt()
 
     FastetsTheme(skin, dark, keyColor) {
-        Row(Modifier.fillMaxSize().background(appBackground())) {
+        Box(Modifier.fillMaxSize().background(appBackground())) {
+            Box(
+                Modifier.fillMaxSize().background(
+                    Brush.radialGradient(
+                        colors = listOf(appPrimary().copy(alpha = 0.14f), Color.Transparent),
+                        center = Offset(160f, 40f),
+                        radius = 1400f
+                    )
+                )
+            )
+            Row(Modifier.fillMaxSize()) {
             Column(
-                Modifier.width(200.dp).fillMaxHeight().padding(16.dp),
+                Modifier
+                    .width(216.dp)
+                    .fillMaxHeight()
+                    .padding(16.dp)
+                    .background(appSurface().copy(alpha = 0.72f), RoundedCornerShape(24.dp))
+                    .border(1.dp, appMuted().copy(alpha = 0.14f), RoundedCornerShape(24.dp))
+                    .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 AppText("FastETS", fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
@@ -669,6 +687,7 @@ private fun App(onExit: () -> Unit) {
                     TextButton(onClick = { confirm = null }) { Text("取消") }
                 }
             )
+        }
         }
     }
 }

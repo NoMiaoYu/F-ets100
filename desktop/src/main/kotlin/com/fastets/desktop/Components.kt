@@ -1,6 +1,7 @@
 package com.fastets.desktop
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -33,6 +34,7 @@ import androidx.compose.material3.contentColorFor
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -59,6 +61,11 @@ enum class NoticeTone { Success, Warning, Error, Info }
 fun appBackground(): Color =
     if (LocalSkin.current == Skin.Miuix) MiuixTheme.colorScheme.background
     else MaterialTheme.colorScheme.background
+
+@Composable
+fun appSurface(): Color =
+    if (LocalSkin.current == Skin.Miuix) MiuixTheme.colorScheme.surface
+    else MaterialTheme.colorScheme.surface
 
 @Composable
 fun appPrimary(): Color =
@@ -128,8 +135,18 @@ fun AppCard(
     contentPadding: PaddingValues = PaddingValues(16.dp),
     content: @Composable ColumnScope.() -> Unit
 ) {
+    val shape = RoundedCornerShape(24.dp)
     val click = if (onClick != null) Modifier.clickable { onClick() } else Modifier
-    val fill = Modifier.fillMaxWidth().then(click)
+    val depth = Modifier
+        .fillMaxWidth()
+        .shadow(
+            elevation = if (selected) 8.dp else 3.dp,
+            shape = shape,
+            ambientColor = Color.Black.copy(alpha = 0.14f),
+            spotColor = Color.Black.copy(alpha = 0.22f)
+        )
+        .border(1.dp, appMuted().copy(alpha = 0.14f), shape)
+    val fill = depth.then(click)
     if (LocalSkin.current == Skin.Miuix) {
         val colors = if (selected) {
             MiuixCardDefaults.defaultColors(appPrimary().copy(alpha = 0.08f), appOnSurface())

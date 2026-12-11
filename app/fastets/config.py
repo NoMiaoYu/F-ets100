@@ -170,6 +170,10 @@ DEFAULT_SETTINGS: Dict[str, Any] = {
     "dry_run": True,
     "skip_ssl_verify": False,
     "keep_audio_cache": True,
+    # appearance of the native UI (desktop + android)
+    "theme": "miuix",               # miuix | material
+    "dark_mode": "system",          # system | light | dark
+    "key_color": 4281633014,        # 0xFF3478F6
     # pacing / anti-throttle
     "pace_enabled": True,
     "request_delay_ms": 400,
