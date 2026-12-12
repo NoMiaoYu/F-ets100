@@ -92,6 +92,8 @@ private val NAV_ITEMS = listOf(
 private val STATUS_LABELS = listOf("未完成", "已提交", "已完成", "全部")
 private val STATUS_VALUES = listOf("1", "2", "3", "all")
 private val DISPLAY_LABELS = listOf("跟随系统", "浅色", "深色")
+private val AUDIO_LABELS = listOf("正常 TTS", "噪音", "静音")
+private val AUDIO_VALUES = listOf("tts", "noise", "silent")
 private val DISPLAY_VALUES = listOf("system", "light", "dark")
 private val KEY_COLORS = listOf(
     0xFF3478F6, 0xFF4F6BED, 0xFF9C27B0, 0xFFF44336, 0xFFFF9800,
@@ -664,6 +666,9 @@ private fun SettingsScreen(vm: FastetsViewModel) {
     var darkMode by remember(settings) {
         mutableStateOf(settings.optString("dark_mode", "system"))
     }
+    var audioMode by remember(settings) {
+        mutableStateOf(settings.optString("submit_audio_mode", "tts"))
+    }
     var keyColor by remember(settings) {
         mutableStateOf(settings.optLong("key_color", 0xFF3478F6L).toInt())
     }
@@ -787,6 +792,21 @@ private fun SettingsScreen(vm: FastetsViewModel) {
                 ) {
                     AppSwitch(pace) { pace = it }
                 }
+                AppDivider()
+                AppText(
+                    "提交音频",
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = appMuted()
+                )
+                Spacer(Modifier.height(8.dp))
+                AppTabRow(
+                    AUDIO_LABELS,
+                    AUDIO_VALUES.indexOf(audioMode).coerceAtLeast(0)
+                ) { index ->
+                    audioMode = AUDIO_VALUES[index]
+                    vm.saveSettings(JSONObject().put("submit_audio_mode", audioMode))
+                }
             }
         }
         item {
@@ -866,6 +886,7 @@ private fun SettingsScreen(vm: FastetsViewModel) {
                                 .put("skip_last_n", skip)
                                 .put("pace_enabled", pace)
                                 .put("reading_wpm", speed)
+                                .put("submit_audio_mode", audioMode)
                         )
                     },
                     modifier = Modifier.fillMaxWidth()

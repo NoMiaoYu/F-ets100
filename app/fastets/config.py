@@ -170,6 +170,8 @@ DEFAULT_SETTINGS: Dict[str, Any] = {
     "dry_run": True,
     "skip_ssl_verify": False,
     "keep_audio_cache": True,
+    # what goes into the submitted recording
+    "submit_audio_mode": "tts",     # tts | noise | silent
     # appearance of the native UI (desktop + android)
     "theme": "miuix",               # miuix | material
     "dark_mode": "system",          # system | light | dark

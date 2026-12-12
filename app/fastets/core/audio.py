@@ -31,6 +31,32 @@ class SpeexUnavailableError(AudioError):
     """Raised when no Speex encoder can be found on this machine."""
 
 
+def placeholder_audio(mode: str, duration_ms: int, sample_rate: int = 16000) -> bytes:
+    """A synthetic 16 kHz mono WAV used by the noise / silent test modes.
+
+    ``noise`` is low-level white noise (it still counts as a recording for the
+    server); ``silent`` is digital silence.  Both keep the natural duration of
+    the text so the timing looks like a real answer.
+    """
+    import random
+    import struct
+
+    frames = max(1, int(max(duration_ms, 100) / 1000.0 * sample_rate))
+    if mode == "silent":
+        payload = b"\x00\x00" * frames
+    else:
+        payload = b"".join(
+            struct.pack("<h", random.randint(-1200, 1200)) for _ in range(frames)
+        )
+    byte_rate = sample_rate * 2
+    header = (
+        b"RIFF" + struct.pack("<I", 36 + len(payload)) + b"WAVE"
+        + b"fmt " + struct.pack("<IHHIIHH", 16, 1, 1, sample_rate, byte_rate, 2, 16)
+        + b"data" + struct.pack("<I", len(payload))
+    )
+    return header + payload
+
+
 _DURATION_RE = re.compile(r"Duration:\s*(\d+):(\d\d):(\d\d(?:\.\d+)?)")
 _STREAM_RE = re.compile(r"Stream #\d+:\d+.*?Audio:\s*([A-Za-z0-9_]+)")
 _SAMPLE_RATE_RE = re.compile(r"(\d+)\s*Hz")

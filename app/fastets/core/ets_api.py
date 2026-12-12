@@ -44,7 +44,6 @@ ROUTE_WORD_SCORE_DETAIL = "g/homework/score-detail"
 # Business error codes we act on --------------------------------------------
 CODE_DEVICE_BIND_REQUIRED = 30014
 CODE_NO_VALID_CLASS = 80004
-CODE_TOKEN_EXPIRED = 20004
 
 # Homework list filters ------------------------------------------------------
 STATUS_TODO = "1"      # 未完成
@@ -115,16 +114,11 @@ class EtsApiClient:
         timeout: int = 30,
         verify_ssl: bool = True,
         logger=None,
-        token_refresher=None,
     ) -> None:
         self.protocol = protocol
         self.timeout = timeout
         self.verify_ssl = verify_ssl
         self._log = logger
-        # Optional callback that returns a fresh token.  ETS tokens expire after
-        # a while; without this the whole run dies with "ets的token过期" even
-        # though the account is fine.
-        self._token_refresher = token_refresher
         self.session = requests.Session()
         self.session.headers.update(
             {"User-Agent": config.ETS_USER_AGENT, "Accept": "*/*"}
@@ -149,32 +143,7 @@ class EtsApiClient:
     ) -> Dict[str, Any]:
         """POST a signed envelope to ``route`` and return the parsed response."""
         payload = self._raw_request(route, params, query)
-        refreshable = route not in (ROUTE_LOGIN, ROUTE_REBIND) and bool(params.get("token"))
-        if refreshable and self._is_token_expired(payload) and self._token_refresher is not None:
-            fresh = ""
-            try:
-                fresh = str(self._token_refresher() or "")
-            except Exception as exc:  # noqa: BLE001 - refresh is best effort
-                self._log_info("token 刷新失败: %s", exc)
-            if fresh:
-                self._log_info("token 已过期，自动重新登录后重试 /%s", route)
-                params = dict(params)
-                params["token"] = fresh
-                payload = self._raw_request(route, params, query)
         return self._check_payload(payload, route, allow_codes)
-
-    @staticmethod
-    def _is_token_expired(payload: Dict[str, Any]) -> bool:
-        if not isinstance(payload, dict):
-            return False
-        try:
-            code = int(payload.get("code") or 0)
-        except (TypeError, ValueError):
-            code = 0
-        if code == CODE_TOKEN_EXPIRED:
-            return True
-        message = str(payload.get("msg") or "")
-        return "token过期" in message or "登录状态失效" in message
 
     def _raw_request(
         self,

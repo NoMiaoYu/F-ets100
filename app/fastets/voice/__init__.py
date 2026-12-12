@@ -19,6 +19,7 @@ from typing import Any, Dict, List, Optional
 
 from .base import CloneResult, ProviderError, TTSResult, VoiceProvider
 from .edge import EdgeTTSProvider
+from .local_xtts import LocalXTTSProvider
 from .mac_say import DEFAULT_MAC_VOICE, MacSayProvider
 from .minimax import DEFAULT_BASE_URL as DEFAULT_MINIMAX_BASE_URL
 from .minimax import MiniMaxProvider
@@ -32,6 +33,7 @@ __all__ = [
     "MiniMaxProvider",
     "OpenAICompatProvider",
     "EdgeTTSProvider",
+    "LocalXTTSProvider",
     "MacSayProvider",
     "build_provider",
     "build_fallback_provider",
@@ -45,6 +47,7 @@ __all__ = [
 PROVIDER_NAMES = {
     "minimax": "MiniMax 声音克隆 + T2A",
     "openai_compat": "OpenAI 兼容接口",
+    "local_xtts": "本地 XTTS v2（免费克隆）",
     "edge": "Microsoft Edge TTS（免密钥）",
     "macos": "macOS 系统朗读（免密钥，仅 macOS）",
 }
@@ -73,6 +76,8 @@ def resolve_voice_id(settings: dict, provider: VoiceProvider) -> str:
 
     if provider.name == "openai_compat":
         voice = str(settings.get("openai_voice") or "")
+    elif provider.name == "local_xtts":
+        voice = str(settings.get("default_voice") or "")
     elif provider.name == "edge":
         voice = str(settings.get("edge_voice") or "")
     elif provider.name == "macos":
@@ -86,6 +91,8 @@ def resolve_voice_id(settings: dict, provider: VoiceProvider) -> str:
         return chosen
     if provider.name == "openai_compat":
         return DEFAULT_OPENAI_VOICE
+    if provider.name == "local_xtts":
+        return "en"
     if provider.name == "edge":
         return DEFAULT_EDGE_VOICE
     if provider.name == "macos":
@@ -115,6 +122,10 @@ def build_provider(settings: dict, logger=None) -> VoiceProvider:
             clone_endpoint=str(settings.get("openai_clone_endpoint") or ""),
             logger=logger,
         )
+    if name in ("local_xtts", "xtts", "local-clone"):
+        return LocalXTTSProvider(
+            voice=str(settings.get("default_voice") or "en"), logger=logger
+        )
     if name == "edge":
         return EdgeTTSProvider(
             voice=str(settings.get("edge_voice") or "en-US-AriaNeural"), logger=logger
@@ -142,6 +153,10 @@ def build_fallback_provider(settings: dict, logger=None) -> Optional[VoiceProvid
             return None
         return MacSayProvider(
             voice=str(settings.get("macos_voice") or DEFAULT_MAC_VOICE), logger=logger
+        )
+    if name in ("local_xtts", "xtts", "local-clone"):
+        return LocalXTTSProvider(
+            voice=str(settings.get("default_voice") or "en"), logger=logger
         )
     if name == "edge":
         return EdgeTTSProvider(

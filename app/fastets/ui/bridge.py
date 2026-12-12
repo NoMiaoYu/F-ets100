@@ -21,7 +21,7 @@ from ..core.completer import CancelledError
 from ..core.ets_api import EtsApiError
 from ..core.session import Session
 from ..jobs.runner import JobRunner
-from ..voice import ProviderError, build_provider, resolve_voice_id
+from ..voice import ProviderError, build_provider, resolve_voice_id, xtts_manager
 
 # How long the run waits for the user to pick one of the sample answers
 # before it continues with the first one.
@@ -375,18 +375,6 @@ def _answer_overlay_js(payload: Dict[str, Any]) -> str:
     return template.replace("__DATA__", data)
 
 
-def _looks_expired(value: int) -> bool:
-    """True only when ``value`` is clearly an epoch timestamp in the past.
-
-    The official client has used both seconds and milliseconds over time; a
-    small value such as a TTL is not treated as an expiry date.
-    """
-    timestamp = float(value or 0)
-    if timestamp > 10**12:
-        timestamp /= 1000.0
-    return 10**9 < timestamp < time.time()
-
-
 def _friendly_credential_note(note: str) -> str:
     """Turn the technical credential error into something the user can act on.
 
@@ -534,6 +522,7 @@ class FastETSApi:
             provider_names={
                 "minimax": "MiniMax 声音克隆 + T2A",
                 "openai_compat": "OpenAI 兼容接口",
+                "local_xtts": "本地 XTTS v2（免费克隆）",
                 "edge": "Microsoft Edge TTS（免密钥）",
             },
         )
@@ -677,8 +666,6 @@ class FastETSApi:
             return self._fail(exc)
 
         token = str(info.get("token") or "")
-        expire = int(info.get("expire") or 0)
-        expired = _looks_expired(expire)
         try:
             result = self.session.import_token(
                 token,
@@ -686,10 +673,6 @@ class FastETSApi:
                 preferred_parent_id=str(info.get("parent_id") or ""),
             )
         except Exception as exc:  # noqa: BLE001
-            if expired:
-                return self._fail(
-                    "官方客户端的登录已过期，请在 E听说 里重新登录后再读取"
-                )
             return self._fail(f"读取到 Token，但导入失败：{exc}")
 
         account = result.get("account") or {}
@@ -697,8 +680,6 @@ class FastETSApi:
             account=account.get("name", ""),
             grade=account.get("grade", ""),
             source=info.get("source", ""),
-            expire=expire,
-            expired=expired,
         )
 
     def inject_answers(self, paper: Dict[str, Any], title: str = "") -> Dict[str, Any]:
@@ -977,6 +958,26 @@ class FastETSApi:
             return self._ok(voices=provider.list_voices())
         except Exception as exc:  # noqa: BLE001
             return self._fail(exc)
+
+    # -- local XTTS model ----------------------------------------------------
+
+    def xtts_status(self) -> Dict[str, Any]:
+        return self._ok(**xtts_manager.status())
+
+    def xtts_install(self) -> Dict[str, Any]:
+        return self._ok(**xtts_manager.install_dependency())
+
+    def xtts_download(self) -> Dict[str, Any]:
+        return self._ok(**xtts_manager.download())
+
+    def xtts_start(self) -> Dict[str, Any]:
+        return self._ok(**xtts_manager.start())
+
+    def xtts_stop(self) -> Dict[str, Any]:
+        return self._ok(**xtts_manager.stop())
+
+    def xtts_delete(self) -> Dict[str, Any]:
+        return self._ok(**xtts_manager.delete())
 
     def check_environment(self) -> Dict[str, Any]:
         """Verify ffmpeg, the Speex encoder and the configured voice provider."""

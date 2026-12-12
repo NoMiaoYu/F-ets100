@@ -16,7 +16,11 @@
 - **答案预览与试听**，以及把答案浮层显示在 E听说 客户端窗口内。
 - **演练模式**：默认只合成音频，不上传、不提交。
 - **界面**：新的原生桌面界面使用 Compose Multiplatform + **Miuix / Material** 组件（与安卓端同一套设计），支持深色模式与主题色；旧的 pywebview + Glisse 界面仍保留。
-- **本地语音克隆（可选）**：MiniMax 云端克隆，或对接自建的 OpenAI 兼容 TTS 服务。
+- **音色克隆（可选）**：
+  - **本地 XTTS v2（免费，不付费 API）**：模型不随安装包分发，在「声音」页一键安装依赖、下载（约 1.8 GB）、启动、停止、删除；默认用 GPU 推理，GPU 不可用或推理失败时自动回退 CPU。零样本克隆，只需导入中/英文样本。模型许可为 Coqui Public Model License（仅限非商用）。
+  - **MiniMax 云端克隆**（付费 API）。
+  - **自建 OpenAI 兼容 TTS 服务**（GPT-SoVITS / CosyVoice / IndexTTS 等）。
+- **提交音频可切换**：正常 TTS / 噪音 / 静音。噪音与静音只用于验证提交流程，不产生真实朗读。
 
 ### Android 手机端
 
@@ -29,6 +33,7 @@
 - **悬浮答案**：显示在其他应用上层，可拖动、收起、展开。
 - **同步词汇直提**：选择题 + 单词跟读。跟读链路为 Edge 神经语音（系统 TTS 兜底）→ MP3 → OSS → 评分 XML → `g/homework/score-sync`。
 - **演练模式默认开启**，真实提交前会再次确认。
+- **提交音频可切换**：正常 TTS / 噪音 / 静音。
 - **LSPosed 模块只读且内置**：主应用本身同时是 Xposed 模块，仅作用于 `com.ets100.secondary`，不改官方数据、不需要密码，可随时禁用或卸载。
 - 整卷口语作业的手机端直提仍在开发中，请用桌面端完成。
 
@@ -46,7 +51,17 @@
 
 ### Windows
 
-> 需要 Windows、Python 3.13（或 3.11+）、FFmpeg（含 libspeex）。
+> 推荐直接使用 Release 里的安装包；源码运行需要 Windows、Python 3.13（或 3.11+）、FFmpeg（含 libspeex）。
+
+Release 提供三种 Windows 产物，任选其一：
+
+- `FastETS-Setup-x64.msi`：安装包，带开始菜单与桌面快捷方式。
+- `FastETS-Windows-x64.zip`：免安装版，解压后运行 `FastETS/FastETS.exe`。
+- `FastETS-Portable-x64.exe`：绿色便携单文件版，双击即用，无需安装、无需管理员权限（首次运行会把应用解压到 `%LOCALAPPDATA%\FastETS-Portable\<版本>`）。
+
+三种产物都内置了 Python 后端与 FFmpeg，启动时自动拉起本地服务，不需要另装 Python。
+
+从源码运行：
 
 1. 安装依赖：
    ```bash
@@ -64,6 +79,8 @@
 
 ### Windows 原生界面（Miuix / Material）
 
+安装包已内置后端，直接运行即可。下面是从源码开发时的手动启动方式：
+
 ```bash
 # 1. 启动本地 API（复用现有 Python 核心）
 python app/run_api.py
@@ -73,7 +90,7 @@ cd desktop
 gradle run
 ```
 
-界面通过本地 HTTP JSON API 调用核心，作业、账号、设置、日志四页与安卓端一致。
+界面通过本地 HTTP JSON API 调用核心，作业、账号、声音、设置、日志五页与安卓端一致；「声音」页可管理本地 XTTS 模型。
 
 ### Android
 
@@ -84,9 +101,11 @@ gradle run
 3. 选作业 → **解析选中作业** → **显示答案**（悬浮窗）。
 4. 要直接完成同步词汇作业：关闭演练模式后点“完成作业”，选择题会提交选项，跟读题会合成语音并回传。
 
-Release 里提供两个文件：
+Release 里提供四个文件：
 
+- `FastETS-Setup-x64.msi`：Windows 安装包
 - `FastETS-Windows-x64.zip`：Windows 免安装版
+- `FastETS-Portable-x64.exe`：Windows 绿色便携单文件版
 - `FastETS-Mobile.apk`：Android 主应用（内置 LSPosed 只读模块）
 
 ## 目录结构
@@ -95,12 +114,12 @@ Release 里提供两个文件：
 app/                 # Windows 桌面端（Python）
   fastets/
     core/            # 协议、解析、TTS、提交、CDP 会话
-    voice/           # Edge / MiniMax / OpenAI 兼容 TTS
+    voice/           # Edge / MiniMax / OpenAI 兼容 / 本地 XTTS v2（含模型管理）
     ui/              # pywebview 桌面界面与桥接
     jobs/            # 后台任务
   tests/             # 自检脚本
   docs/              # 协议笔记
-  packaging/         # 打包脚本
+  packaging/         # 打包脚本（PyInstaller 规格、便携版启动器）
 android/             # Android 主应用（Kotlin + Compose）
   app/               # Miuix / Material 界面、协议、解析、TTS、OSS、提交
   xposed/            # LSPosed 只读模块
@@ -116,6 +135,7 @@ desktop/             # 新的原生桌面界面（Compose Multiplatform，Miuix 
 - **[laststudio/Fuck_ets100](https://github.com/laststudio/Fuck_ets100)** — 提供了客户端答案提取与自动完成的思路参考。
 - **ETSToolbox、HwlloETS、ETSHelper、FuckETS / ets-helper** 等社区项目 — 提供了注入、虚拟麦克风与 TTS 朗读方向的早期探索。
 - **Edge TTS**、**MiniMax**、**FFmpeg / libspeex**、**pywebview**、**requests**、**aiohttp** — 本项目使用的开源组件与服务。
+- **Coqui XTTS v2 / [coqui-tts](https://github.com/idiap/coqui-ai-TTS)** — 本地免费零样本音色克隆模型（Coqui Public Model License，仅限非商用）。
 - **[i-am-dhruv/edge-tts-kotlin](https://github.com/i-am-dhruv/edge-tts-kotlin)**（MIT）— Android 端 Edge 神经语音与 `Sec-MS-GEC` v2。
 - **[naman14/TAndroidLame](https://github.com/naman14/TAndroidLame)** — Android 原生 LAME MP3 编码。
 - **[compose-miuix-ui/miuix](https://github.com/compose-miuix-ui/miuix)**（Apache-2.0）— Miuix 组件库。

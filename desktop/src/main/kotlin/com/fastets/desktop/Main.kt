@@ -64,8 +64,10 @@ private val STATUS_LABELS = listOf("未完成", "已提交", "已完成", "全�
 private val STATUS_VALUES = listOf("1", "2", "3", "all")
 private val DISPLAY_LABELS = listOf("跟随系统", "浅色", "深色")
 private val DISPLAY_VALUES = listOf("system", "light", "dark")
-private val PROVIDER_LABELS = listOf("Edge TTS", "MiniMax", "OpenAI 兼容")
-private val PROVIDER_VALUES = listOf("edge", "minimax", "openai_compat")
+private val PROVIDER_LABELS = listOf("Edge TTS", "MiniMax", "OpenAI 兼容", "本地 XTTS")
+private val PROVIDER_VALUES = listOf("edge", "minimax", "openai_compat", "local_xtts")
+private val AUDIO_LABELS = listOf("正常 TTS", "噪音", "静音")
+private val AUDIO_VALUES = listOf("tts", "noise", "silent")
 private val SCORE_LABELS = listOf("目标比例", "估算")
 private val SCORE_VALUES = listOf("target", "estimate")
 private val PICK_LABELS = listOf("默认第一个", "随机", "手动选择")
@@ -147,11 +149,24 @@ private fun App(onExit: () -> Unit) {
     var voices by remember { mutableStateOf<List<String>>(emptyList()) }
     var voiceStatus by remember { mutableStateOf("") }
     var environment by remember { mutableStateOf("") }
+    var xtts by remember { mutableStateOf(JSONObject()) }
     val logs = remember { mutableStateListOf<String>() }
 
     fun log(text: String) {
         logs.add(text)
         while (logs.size > 400) logs.removeAt(0)
+    }
+
+    fun xttsAction(method: String) {
+        scope.launch {
+            val result = api.call(method)
+            val message = result.optString("message")
+            if (message.isNotEmpty()) {
+                log("XTTS：" + message)
+                if (!result.optBoolean("ok")) toast = message
+            }
+            xtts = api.call("xtts_status")
+        }
     }
 
     fun refresh(value: String = filter) {
@@ -192,6 +207,12 @@ private fun App(onExit: () -> Unit) {
     }
 
     LaunchedEffect(Unit) {
+        val backendError = Backend.ensureRunning()
+        if (backendError.isNotEmpty()) {
+            toast = backendError
+            log(backendError)
+            return@LaunchedEffect
+        }
         val boot = api.call("boot")
         if (!boot.optBoolean("ok")) {
             toast = boot.optString("message").ifEmpty { "本地服务未启动，请先运行 python app/run_api.py" }
@@ -207,6 +228,14 @@ private fun App(onExit: () -> Unit) {
         }
         log("FastETS 已就绪")
         if (logged) refresh("all")
+    }
+
+    LaunchedEffect(tab) {
+        if (tab != 2) return@LaunchedEffect
+        while (true) {
+            xtts = api.call("xtts_status")
+            delay(1500)
+        }
     }
 
     LaunchedEffect(running) {
@@ -511,6 +540,8 @@ private fun App(onExit: () -> Unit) {
                         settings = settings,
                         voices = voices,
                         status = voiceStatus,
+                        xtts = xtts,
+                        onXttsAction = { method -> xttsAction(method) },
                         onSave = { next ->
                             scope.launch {
                                 val result = api.call("save_settings", next)
@@ -1067,11 +1098,49 @@ private fun AccountScreen(
     }
 }
 
+private fun xttsSummary(xtts: JSONObject): String {
+    if (xtts.length() == 0) return "正在读取状态…"
+    val dependency = xtts.optJSONObject("dependency") ?: JSONObject()
+    val torch = xtts.optJSONObject("torch") ?: JSONObject()
+    val bytes = xtts.optLong("model_bytes")
+    val lines = mutableListOf<String>()
+    lines += if (dependency.optBoolean("installed")) {
+        "依赖：已安装 " + dependency.optString("version")
+    } else {
+        "依赖：未安装（点「安装依赖」，需要系统 Python 3.9–3.13）"
+    }
+    lines += if (xtts.optBoolean("model_present")) {
+        "模型：已下载 " + "%.2f".format(bytes / 1073741824.0) + " GB"
+    } else {
+        "模型：未下载" + if (bytes > 0) "（已下载 " + (bytes / 1048576) + " MB）" else ""
+    }
+    lines += if (torch.optBoolean("cuda")) {
+        "设备：GPU（" + torch.optString("gpu") + "）"
+    } else {
+        "设备：CPU"
+    }
+    lines += when {
+        xtts.optString("busy") == "downloading" ->
+            "状态：下载中 " + (xtts.optDouble("progress") * 100).toInt() + "%"
+        xtts.optString("busy") == "installing" -> "状态：正在安装依赖…"
+        xtts.optString("busy") == "loading" -> "状态：正在加载模型…"
+        xtts.optBoolean("loaded") -> "状态：运行中（" + xtts.optString("device") + "）"
+        else -> "状态：未加载"
+    }
+    val error = xtts.optString("error")
+    if (error.isNotEmpty()) lines += "错误：" + error
+    val message = xtts.optString("message")
+    if (message.isNotEmpty()) lines += message
+    return lines.joinToString("\n")
+}
+
 @Composable
 private fun VoiceScreen(
     settings: JSONObject,
     voices: List<String>,
     status: String,
+    xtts: JSONObject,
+    onXttsAction: (String) -> Unit,
     onSave: (JSONObject) -> Unit,
     onImportSample: (String) -> Unit,
     onClone: () -> Unit,
@@ -1079,6 +1148,7 @@ private fun VoiceScreen(
     onTest: () -> Unit
 ) {
     var form by remember(settings) { mutableStateOf(JSONObject(settings.toString())) }
+    var confirmDelete by remember { mutableStateOf(false) }
     val provider = form.optString("tts_provider", "edge")
 
     fun update(key: String, value: Any) {
@@ -1109,6 +1179,12 @@ private fun VoiceScreen(
                     AppTextField(form.optString("minimax_base_url"), { update("minimax_base_url", it) }, "MiniMax 地址")
                     Spacer(Modifier.height(8.dp))
                     AppTextField(form.optString("minimax_voice_id"), { update("minimax_voice_id", it) }, "MiniMax 音色 ID")
+                } else if (provider == "local_xtts") {
+                    AppText(
+                        "免费本地克隆：先在下面导入中/英文样本，再到「本地 XTTS 模型」安装依赖并下载模型。",
+                        fontSize = 12.sp,
+                        color = appMuted()
+                    )
                 } else {
                     AppTextField(form.optString("openai_base_url"), { update("openai_base_url", it) }, "OpenAI 兼容地址")
                     Spacer(Modifier.height(8.dp))
@@ -1158,6 +1234,60 @@ private fun VoiceScreen(
                     AppButton("导入中文样本", { onImportSample("zh") }, primary = false)
                     AppButton("导入英文样本", { onImportSample("en") }, primary = false)
                     AppButton("开始克隆", onClone, enabled = provider == "minimax")
+                }
+            }
+        }
+        item {
+            AppCard {
+                AppText("本地 XTTS 模型（免费克隆）", fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                AppText(
+                    "模型不随安装包分发（约 1.8 GB）。默认用 GPU 推理，GPU 不可用或失败时自动回退 CPU。",
+                    fontSize = 12.sp,
+                    color = appMuted()
+                )
+                Spacer(Modifier.height(10.dp))
+                AppText(xttsSummary(xtts), fontSize = 12.sp)
+                Spacer(Modifier.height(12.dp))
+                val busy = xtts.optString("busy").isNotEmpty()
+                val dependencyReady = xtts.optJSONObject("dependency")?.optBoolean("installed") == true
+                val modelReady = xtts.optBoolean("model_present")
+                val loaded = xtts.optBoolean("loaded")
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    AppButton(
+                        "安装依赖",
+                        { onXttsAction("xtts_install") },
+                        primary = false,
+                        enabled = !dependencyReady && !busy
+                    )
+                    AppButton(
+                        "下载模型",
+                        { onXttsAction("xtts_download") },
+                        primary = false,
+                        enabled = dependencyReady && !modelReady && !busy
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    AppButton(
+                        "启动",
+                        { onXttsAction("xtts_start") },
+                        primary = false,
+                        enabled = modelReady && !loaded && !busy
+                    )
+                    AppButton("停止", { onXttsAction("xtts_stop") }, primary = false, enabled = loaded)
+                    AppButton(
+                        if (confirmDelete) "再点一次确认删除" else "删除模型",
+                        {
+                            if (confirmDelete) {
+                                confirmDelete = false
+                                onXttsAction("xtts_delete")
+                            } else {
+                                confirmDelete = true
+                            }
+                        },
+                        primary = false,
+                        enabled = modelReady && !busy
+                    )
                 }
             }
         }
@@ -1242,6 +1372,15 @@ private fun SettingsScreen(
                     AppSwitch(form.optBoolean("dry_run", true)) { update("dry_run", it) }
                 }
                 AppDivider()
+                AppText("提交音频", fontSize = 13.sp)
+                AppTabRow(
+                    AUDIO_LABELS,
+                    AUDIO_VALUES.indexOf(form.optString("submit_audio_mode", "tts"))
+                        .coerceAtLeast(0)
+                ) {
+                    update("submit_audio_mode", AUDIO_VALUES[it])
+                }
+                Spacer(Modifier.height(8.dp))
                 AppText("评分模式", fontSize = 13.sp)
                 AppTabRow(SCORE_LABELS, SCORE_VALUES.indexOf(form.optString("score_mode", "target")).coerceAtLeast(0)) {
                     update("score_mode", SCORE_VALUES[it])

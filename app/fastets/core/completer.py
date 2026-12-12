@@ -22,6 +22,7 @@ import requests
 from .. import config
 from ..voice import (
     ProviderError,
+    TTSResult,
     VoiceProvider,
     build_fallback_provider,
     build_provider,
@@ -29,7 +30,7 @@ from ..voice import (
 )
 from . import audio as audio_mod
 from . import crypto, oss, paper as paper_mod, score as score_mod, zipcrypto
-from .ets_api import CODE_TOKEN_EXPIRED, EtsApiClient, EtsApiError
+from .ets_api import EtsApiClient, EtsApiError
 from .pacing import Pacer, pacer_from_settings
 from .session import Session
 
@@ -182,32 +183,10 @@ class Completer:
         if not parent_id:
             raise EtsApiError("缺少 parent_account_id，请重新登录")
         self.pacer.request()
-        try:
-            result = self.client.homework_list(token, parent_id, status=status)
-        except EtsApiError as exc:
-            if exc.code == CODE_TOKEN_EXPIRED and self._relogin():
-                self.pacer.request()
-                result = self.client.homework_list(
-                    self.session.token, self.session.parent_account_id, status=status
-                )
-            else:
-                raise
+        result = self.client.homework_list(token, parent_id, status=status)
         for homework in result.get("homeworks", []):
             homework.setdefault("base_url", result.get("base_url") or config.ETS_CDN_BASE_URL)
         return result
-
-    def _relogin(self) -> bool:
-        """Re-login once when the stored token expired."""
-        phone, password = self.session.phone, self.session.password
-        if not phone or not password:
-            return False
-        self._info("token 已过期，尝试重新登录")
-        try:
-            self.session.login_with_password(phone, password)
-            return True
-        except Exception as exc:  # noqa: BLE001
-            self._info("重新登录失败: %s", exc)
-            return False
 
     def list_all_pending(self) -> Dict[str, Any]:
         """Every assignment that still has to be done.
@@ -1064,6 +1043,26 @@ class Completer:
         self, text: str, label: str, question: paper_mod.Question
     ) -> Any:
         """Synthesise a text, falling back to the backup service if needed."""
+        audio_mode = str(
+            self.settings.get("submit_audio_mode", "tts") or "tts"
+        ).lower()
+        if audio_mode in ("noise", "silent"):
+            wpm = float(self.settings.get("reading_wpm", 150) or 150)
+            words = max(1, len(text.split()))
+            duration_ms = max(600, int(words / max(wpm, 1.0) * 60_000))
+            self._info("使用占位音频 %s（%d ms）", audio_mode, duration_ms)
+            self._emit(
+                "warn",
+                f"当前提交的是{'噪音' if audio_mode == 'noise' else '静音'}音频（{duration_ms} ms）",
+                group=question.group_name,
+            )
+            return TTSResult(
+                audio=audio_mod.placeholder_audio(audio_mode, duration_ms),
+                voice_id=audio_mode,
+                provider=audio_mode,
+                audio_format="wav",
+                duration_ms=duration_ms,
+            )
         speed = float(self.settings.get("tts_speed", 1.0) or 1.0)
         pitch = int(self.settings.get("tts_pitch", 0) or 0)
         try:

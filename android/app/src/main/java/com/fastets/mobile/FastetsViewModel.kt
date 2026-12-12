@@ -446,6 +446,24 @@ class FastetsViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private suspend fun synthesizeToMp3(text: String, mp3: File, wpm: Int) {
+        val audioMode = settings.optString("submit_audio_mode", "tts")
+        if (audioMode == "noise" || audioMode == "silent") {
+            val words = maxOf(1, text.trim().split(Regex("\\s+")).size)
+            val durationMs = maxOf(600, words * 60_000 / maxOf(wpm, 1))
+            val placeholder = File(
+                getApplication<Application>().cacheDir,
+                "placeholder_${System.currentTimeMillis()}.wav"
+            )
+            try {
+                withContext(Dispatchers.IO) {
+                    PlaceholderAudio.write(placeholder, audioMode, durationMs)
+                    Mp3Encoder.encode(placeholder, mp3)
+                }
+            } finally {
+                placeholder.delete()
+            }
+            return
+        }
         val voice = settings.optString("edge_voice", "en-US-AriaNeural")
             .ifEmpty { "en-US-AriaNeural" }
         try {

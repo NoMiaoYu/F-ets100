@@ -117,6 +117,7 @@ class Prefs(context: Context) {
 object SettingsDefaults {
     val JSON: String = JSONObject()
         .put("dry_run", true)
+        .put("submit_audio_mode", "tts")
         .put("theme", "miuix")
         .put("dark_mode", "system")
         .put("key_color", 0xFF3478F6L)

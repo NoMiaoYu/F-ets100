@@ -11,9 +11,6 @@ permissions:
 jobs:
   build-windows:
     runs-on: windows-latest
-    defaults:
-      run:
-        working-directory: app
 
     steps:
       - name: Checkout
@@ -27,46 +24,70 @@ jobs:
           cache-dependency-path: app/requirements.txt
 
       - name: Install dependencies
+        working-directory: app
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt pyinstaller
 
-      - name: Show build environment
-        run: |
-          python -c "import sys; print(sys.version)"
-          python -m PyInstaller --version
-
-      - name: Build with PyInstaller
+      - name: Build the local API backend
+        working-directory: app
         shell: cmd
         run: |
-          python -m PyInstaller --noconfirm --clean packaging\FastETS.spec > build.log 2>&1
+          python -m PyInstaller --noconfirm --clean packaging\FastETS-API.spec > build-api.log 2>&1
           if errorlevel 1 (
-            type build.log
+            type build-api.log
             exit /b 1
           )
-          type build.log
 
-      - name: Surface build errors
-        if: failure()
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "9.7.1"
+
+      - name: Build the desktop application image
+        working-directory: desktop
+        run: gradle createDistributable --no-daemon
+
+      - name: Assemble the Windows artifacts
         shell: pwsh
         run: |
-          if (Test-Path build.log) {
-            Get-Content build.log | Select-Object -Last 8 | ForEach-Object {
-              Write-Output ("::error title=PyInstaller::" + ($_ -replace '[\r\n]+', ' '))
-            }
-          } else {
-            Write-Output "::error title=PyInstaller::build.log missing"
+          $ErrorActionPreference = "Stop"
+          $ver = "${{ github.ref_name }}".TrimStart("v")
+          $image = Get-ChildItem "desktop/build/compose/binaries/main/app" -Directory | Select-Object -First 1
+          if (-not $image) { throw "application image not found" }
+          Copy-Item -Recurse -Force "app/dist/fastets-api" (Join-Path $image.FullName "backend")
+          New-Item -ItemType Directory -Force -Path release | Out-Null
+          Compress-Archive -Path $image.FullName -DestinationPath "release/FastETS-Windows-x64.zip" -Force
+          Compress-Archive -Path $image.FullName -DestinationPath "release/payload.zip" -Force
+          Set-Content -Path "release/version.txt" -Value $ver -Encoding utf8
+          if (-not (Get-Command candle.exe -ErrorAction SilentlyContinue)) {
+            choco install wixtoolset --yes --no-progress
           }
+          $wix = "C:\Program Files (x86)\WiX Toolset v3.11\bin"
+          if (Test-Path $wix) { $env:PATH = "$env:PATH;$wix" }
+          jpackage --type msi --app-image $image.FullName --name FastETS --app-version $ver --vendor FastETS --description "FastETS" --icon "app/packaging/icon/FastETS.ico" --win-menu --win-shortcut --win-upgrade-uuid 8f1c3a52-6f5b-4c1e-9f0a-2f0b7c1d4e21 --dest release
+          Move-Item "release/FastETS-$ver.msi" "release/FastETS-Setup-x64.msi" -Force
 
-      - name: Package zip
+      - name: Build the portable executable
+        working-directory: release
         shell: pwsh
         run: |
-          Compress-Archive -Path dist/FastETS/* -DestinationPath FastETS-Windows-x64.zip -Force
+          python -m PyInstaller --noconfirm --clean --onefile --name FastETS-Portable --add-data "payload.zip;." --add-data "version.txt;." ../app/packaging/portable_launcher.py
+          Move-Item "dist/FastETS-Portable.exe" "FastETS-Portable-x64.exe" -Force
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          files: app/FastETS-Windows-x64.zip
+          files: |
+            release/FastETS-Windows-x64.zip
+            release/FastETS-Setup-x64.msi
+            release/FastETS-Portable-x64.exe
           fail_on_unmatched_files: true
           name: FastETS ${{ github.ref_name }}
           body: |
@@ -76,10 +97,14 @@ jobs:
 
             本 Release 同时包含：
 
-            - `FastETS-Windows-x64.zip`：Windows 免安装版，解压后运行 `FastETS.exe`
+            - `FastETS-Setup-x64.msi`：Windows 安装包（开始菜单与桌面快捷方式）
+            - `FastETS-Windows-x64.zip`：免安装版，解压后运行 `FastETS/FastETS.exe`
+            - `FastETS-Portable-x64.exe`：绿色便携单文件版，双击即用，无需安装、无需管理员权限
             - `FastETS-Mobile.apk`：Android 主应用（原生 Compose，Miuix / Material 两套主题），同时内置 LSPosed 只读模块
 
             - 默认开启演练模式（不提交）
+            - 声音页可管理本地 XTTS v2 免费克隆模型（安装依赖 / 下载 / 启停 / 删除），默认 GPU 推理，失败回退 CPU
+            - 设置页可选择提交音频：正常 TTS / 噪音 / 静音
             - 侵权联系：no.miaoyu@gmail.com
           generate_release_notes: true
           draft: false

@@ -186,34 +186,16 @@ class Session:
     def client(self) -> EtsApiClient:
         with self._lock:
             if self._client is None:
-                settings = config.load_settings()
-                self._client = EtsApiClient(
-                    protocol=self.protocol,
-                    verify_ssl=not settings.get("skip_ssl_verify", False),
-                    logger=self._log,
-                    token_refresher=self._refresh_expired_token,
-                )
+                self._client = self._client_for(self.protocol)
             return self._client
 
-    def _refresh_expired_token(self) -> str:
-        """Log in again after the server reported an expired token.
-
-        ETS tokens only live for a while; a long session would otherwise stop
-        working with "ets的token过期" until the user logs in by hand.
-        """
-        phone = self.phone
-        password = self.password
-        if not phone or not password:
-            return ""
-        if self._log:
-            self._log.info("登录状态已过期，正在自动重新登录")
-        try:
-            self.login_with_password(phone, password, remember_password=True)
-        except Exception as exc:  # noqa: BLE001 - the caller retries and fails
-            if self._log:
-                self._log.error("自动重新登录失败: %s", exc)
-            return ""
-        return self.token
+    def _client_for(self, protocol: str) -> EtsApiClient:
+        settings = config.load_settings()
+        return EtsApiClient(
+            protocol=protocol,
+            verify_ssl=not settings.get("skip_ssl_verify", False),
+            logger=self._log,
+        )
 
     def set_protocol(self, protocol: str) -> None:
         with self._lock:
@@ -393,11 +375,24 @@ class Session:
         official client currently has selected.  Without them the remembered
         card and then the first usable card are used.
         """
+        accounts: List[Dict[str, Any]] = []
+        failure: Optional[Exception] = None
+        for protocol in (PROTOCOL_CAPTURED, PROTOCOL_LEGACY):
+            try:
+                found = self._client_for(protocol).ecard_list(token)
+            except Exception as exc:  # noqa: BLE001 - try the other profile
+                failure = exc
+                continue
+            if found:
+                self.set_protocol(protocol)
+                accounts = found
+                break
         client = self.client
-        accounts = client.ecard_list(token)
         usable = [item for item in accounts if client.is_usable_account(item)]
         if not usable:
-            raise EtsApiError("该 Token 没有可用账号，可能已过期或未绑定设备")
+            if failure is not None and not accounts:
+                raise failure
+            raise EtsApiError("该 Token 没有可用账号")
 
         def _match(field: str, value: str) -> Optional[Dict[str, Any]]:
             if not value:

@@ -2135,36 +2135,6 @@ def test_cancel_stops_the_run() -> None:
     check("cancel interrupts a wait", raised2 and elapsed < 1.0, f"{elapsed:.2f}s")
 
 
-def test_token_refresh() -> None:
-    """An expired token must be renewed automatically, not fail the run."""
-    from fastets.core.ets_api import EtsApiClient
-
-    calls: list = []
-
-    class FakeClient(EtsApiClient):
-        def _raw_request(self, route, params, query=None):
-            calls.append((route, dict(params)))
-            if len(calls) == 1:
-                return {"code": 20004, "msg": "ets的token过期"}
-            return {"code": 0, "body": {"ok": True}}
-
-    client = FakeClient(token_refresher=lambda: "fresh-token")
-    payload = client.request("g/homework/list", {"token": "old-token", "sn": "test"})
-    check("expired token is refreshed", len(calls) == 2, str(len(calls)))
-    check("the retry uses the new token", calls[-1][1].get("token") == "fresh-token")
-    check("the request succeeds after the refresh", payload.get("code") == 0)
-
-    # Without a refresher the original error has to surface.
-    plain = FakeClient()
-    calls.clear()
-    try:
-        plain.request("g/homework/list", {"token": "old-token", "sn": "test"})
-        failed = False
-    except Exception as exc:  # noqa: BLE001
-        failed = "token过期" in str(exc)
-    check("without a refresher the error surfaces", failed)
-
-
 def test_secure_store() -> None:
     """The account and password must live in the system credential store."""
     import shutil
@@ -2320,7 +2290,6 @@ def main() -> int:
         test_macos_voice,
         test_resource_id_flow,
         test_cancel_stops_the_run,
-        test_token_refresh,
         test_secure_store,
         test_credential_migration,
         test_stop_cancels_the_run,
