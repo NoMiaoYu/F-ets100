@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -22,6 +23,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -520,6 +522,7 @@ private fun AccountScreen(vm: FastetsViewModel) {
     var phone by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var rememberPassword by remember { mutableStateOf(true) }
+    var tokenHelp by remember { mutableStateOf(false) }
     val clipboard = LocalClipboardManager.current
 
     LazyColumn(
@@ -530,7 +533,7 @@ private fun AccountScreen(vm: FastetsViewModel) {
         item {
             AppLargeTitle(
                 "账号",
-                if (vm.loggedIn) "已连接 E 听说，Token 只保存在本机" else "Token、手机号或 LSPosed 自动登录"
+                if (vm.loggedIn) "已连接 E 听说，Token 只保存在本机" else " Token、手机号登录"
             )
         }
         item {
@@ -593,6 +596,13 @@ private fun AccountScreen(vm: FastetsViewModel) {
                     enabled = vm.busy.isEmpty(),
                     modifier = Modifier.fillMaxWidth()
                 )
+                Spacer(Modifier.height(8.dp))
+                AppButton(
+                    "怎么获取 Token？",
+                    { tokenHelp = true },
+                    primary = false,
+                    modifier = Modifier.fillMaxWidth()
+                )
             }
         }
         item {
@@ -635,6 +645,24 @@ private fun AccountScreen(vm: FastetsViewModel) {
                 }
             }
         }
+    }
+    if (tokenHelp) {
+        AlertDialog(
+            onDismissRequest = { tokenHelp = false },
+            title = { Text("如何获取 Token") },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .heightIn(max = 420.dp)
+                        .verticalScroll(rememberScrollState())
+                ) {
+                    Text(TOKEN_HELP)
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { tokenHelp = false }) { Text("知道了") }
+            }
+        )
     }
 }
 
@@ -1050,3 +1078,28 @@ private fun AccountPickerDialog(
         }
     )
 }
+
+private val TOKEN_HELP = """
+不需要电脑：
+1. 手机号 + 密码（推荐，非 root 可用）
+   在「手机号与密码」卡片里直接登录。
+2. root 一键读取（仅 root）
+   官方 E听说 登录后，点「从 E听说 读取 Token（root）」，
+   在 KernelSU 弹窗里允许一次即可。
+
+没有 root：
+3. 从电脑复制（推荐）
+   电脑端 FastETS → 账号 → 复制 Token，粘贴到上方输入框。
+
+手动提取（root）：
+用 MT管理器 打开
+/data/data/com.ets100.secondary/shared_prefs/sys_common_setup_key.xml
+复制 login_user_token 的值（eyJ 开头）。
+不要复制 deepseek_token.xml 里的 token 或
+resource_platform_token，它们都不是登录 Token。
+
+抓包（进阶）：
+Reqable / PCAPdroid 抓 api.ets100.com 的 POST，
+表单 body= 是 base64，解码后取 params.token。
+非 root 时官方 App 通常不信任用户证书，成功率低。
+""".trimIndent()
