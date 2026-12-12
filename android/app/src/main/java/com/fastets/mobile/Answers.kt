@@ -13,11 +13,24 @@ import java.security.MessageDigest
 object PackLoader {
     suspend fun load(context: Context, url: String): JSONObject =
         withContext(Dispatchers.IO) {
+            val dir = unpack(context, url)
+            val content = findFile(dir, "content.json")
+                ?: throw EtsException("资源包里没有 content.json")
+            readJson(content)
+        }
+
+    /** The official 卷面 XML (``paper.res``) of the pack, empty when absent. */
+    suspend fun loadRes(context: Context, url: String): String =
+        withContext(Dispatchers.IO) {
+            val dir = unpack(context, url)
+            findFile(dir, "paper.res")?.readText(Charsets.UTF_8).orEmpty()
+        }
+
+    private suspend fun unpack(context: Context, url: String): File =
+        withContext(Dispatchers.IO) {
             val hash = md5Hex(url.toByteArray(Charsets.UTF_8))
             val cacheDir = File(context.filesDir, "packs/$hash")
-            findFile(cacheDir, "content.json")?.let {
-                return@withContext readJson(it)
-            }
+            if (findFile(cacheDir, "content.json") != null) return@withContext cacheDir
             val zip = File(context.cacheDir, "$hash.zip")
             if (!zip.exists() || zip.length() < 1024) {
                 EtsClient.download(url, zip)
@@ -26,9 +39,7 @@ object PackLoader {
             if (cacheDir.exists()) cacheDir.deleteRecursively()
             cacheDir.mkdirs()
             ZipFile(zip, password.toCharArray()).extractAll(cacheDir.absolutePath)
-            val content = findFile(cacheDir, "content.json")
-                ?: throw EtsException("资源包里没有 content.json")
-            readJson(content)
+            cacheDir
         }
 
     private fun readJson(file: File): JSONObject {

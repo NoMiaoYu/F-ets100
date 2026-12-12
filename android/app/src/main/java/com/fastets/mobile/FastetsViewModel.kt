@@ -588,8 +588,39 @@ class FastetsViewModel(app: Application) : AndroidViewModel(app) {
             jobMessage = "开始处理：${item.name}"
             progress = itemIndex * 100 / maxOf(items.size, 1)
             if (!item.isWord) {
-                failed += 1
-                log("${item.name} 失败：口语作业直提仍在开发，请用桌面版", "error")
+                try {
+                    jobMessage = "口语作业：${item.name}"
+                    val completer = OralCompleter(
+                        context = getApplication(),
+                        token = prefs.token,
+                        parentId = prefs.parentId,
+                        settings = settings,
+                        synthesize = { text, mp3, wpm -> synthesizeToMp3(text, mp3, wpm) },
+                        durationOf = { file -> audioDurationMs(file) },
+                        onEvent = { message -> log(message) },
+                        onProgress = { value, message ->
+                            if (value >= 0) {
+                                progress = ((itemIndex * 100) + value) / maxOf(items.size, 1)
+                            }
+                            jobMessage = message
+                        },
+                        cancelled = { cancelRequested }
+                    )
+                    val report = completer.run(item, dryRun)
+                    done += report.optInt("done", 0)
+                    failed += report.optInt("failed", 0)
+                    skipped += report.optInt("skipped", 0)
+                    val official = report.optJSONObject("official")
+                    if (official != null && official.has("point")) {
+                        log("官方记账：得分 ${official.opt("point")} / 满分 ${official.opt("total_point")}")
+                    }
+                    log(
+                        "口语作业「${item.name}」完成：成功 ${report.optInt("done")}，失败 ${report.optInt("failed")}，跳过 ${report.optInt("skipped")}"
+                    )
+                } catch (error: Exception) {
+                    failed += 1
+                    log("${item.name} 失败：${error.message}", "error")
+                }
                 continue
             }
             try {

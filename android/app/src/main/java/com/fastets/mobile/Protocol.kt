@@ -356,6 +356,160 @@ object EtsClient {
         return post("g/homework/score-detail", params)
     }
 
+    suspend fun submitAudio(
+        token: String,
+        context: JSONObject,
+        score: String,
+        scoreDetail: String,
+        mp3Url: String,
+        speexUrl: String,
+        xmlUrl: String
+    ): JSONObject {
+        val params = commonParams(token)
+        params.put("homework_id", context.optString("homework_id"))
+        params.put("use_time", context.optInt("use_time", 0))
+        params.put("resource_id", context.optString("resource_id").ifEmpty { "55" })
+        params.put("serial_id", context.optString("serial_id").ifEmpty { "0" })
+        params.put("set_id", context.optString("set_id"))
+        params.put("entity_id", context.optString("entity_id"))
+        params.put("order", context.optString("order"))
+        params.put("score", score)
+        params.put("correct", context.optInt("correct", 1))
+        params.put("auto_submit", 1)
+        params.put("client_time", nowText())
+        params.put("version", 2)
+        params.put("graduation", 0.125)
+        params.put("upload_file_id", "")
+        params.put("upload_file_url", mp3Url)
+        params.put("detail_file_id", "")
+        params.put("detail_file_url", xmlUrl)
+        params.put("score_detail", scoreDetail)
+        params.put("mark_service", 1)
+        params.put("spx_file_url", speexUrl)
+        params.put("mark_trace_id", "{\"engine\":\"\"}")
+        params.put("use_https", 1)
+        params.put("use_homework_privilege", 1)
+        return post("m/audio/sync-v2", params)
+    }
+
+    suspend fun submitChoice(
+        token: String,
+        context: JSONObject,
+        score: String,
+        scoreDetail: String,
+        correct: Int,
+        choose: String
+    ): JSONObject {
+        val params = commonParams(token)
+        params.put("homework_id", context.optString("homework_id"))
+        params.put("use_time", context.optInt("use_time", 0))
+        params.put("resource_id", context.optString("resource_id").ifEmpty { "55" })
+        params.put("serial_id", context.optString("serial_id").ifEmpty { "0" })
+        params.put("set_id", context.optString("set_id"))
+        params.put("entity_id", context.optString("entity_id"))
+        params.put("order", context.optString("order"))
+        params.put("score", score)
+        params.put("correct", correct)
+        params.put("auto_submit", 1)
+        params.put("client_time", nowText())
+        params.put("version", 2)
+        params.put("graduation", 0.125)
+        params.put("upload_file_id", "0")
+        params.put("upload_file_url", "")
+        params.put("detail_file_id", "")
+        params.put("detail_file_url", "")
+        params.put("score_detail", scoreDetail)
+        params.put("mark_service", 1)
+        params.put("spx_file_url", "")
+        params.put("mark_trace_id", "")
+        params.put("use_https", 1)
+        params.put("use_homework_privilege", 1)
+        params.put("choose", choose)
+        return post("m/audio/sync-v2", params)
+    }
+
+    suspend fun homeworkInfo(
+        token: String,
+        homeworkId: String,
+        resourceId: String,
+        parentAccountId: String
+    ): JSONObject {
+        val params = commonParams(token)
+        params.put("version", "2")
+        params.put("homework_id", homeworkId)
+        params.put("resource_id", resourceId)
+        if (parentAccountId.isNotEmpty()) params.put("parent_account_id", parentAccountId)
+        return post("m/homework/info", params)
+    }
+
+    suspend fun setUseTime(
+        token: String,
+        homeworkId: String,
+        resourceId: String,
+        useTime: Int
+    ): JSONObject {
+        val params = commonParams(token)
+        params.put("homework_id", homeworkId)
+        params.put("resource_id", resourceId)
+        params.put("use_time", useTime)
+        params.put("reset", 0)
+        params.put("end", 1)
+        params.put("correct", 0)
+        params.put("version", 2)
+        return post("m/homework/set-use-time", params)
+    }
+
+    suspend fun reportScore(
+        token: String,
+        homeworkId: String,
+        scoreRate: Int,
+        completeRate: Int,
+        useTime: Int,
+        resourceId: String,
+        parentAccountId: String
+    ): JSONObject {
+        val params = commonParams(token)
+        params.put("homework_id", homeworkId)
+        params.put("score_rate", scoreRate)
+        params.put("complete_rate", completeRate)
+        params.put("use_time", useTime)
+        params.put("resource_id", resourceId)
+        if (parentAccountId.isNotEmpty()) params.put("parent_account_id", parentAccountId)
+        return post("g/homework/report-score", params)
+    }
+
+    suspend fun submitHomework(
+        token: String,
+        homeworkId: String,
+        resourceId: String,
+        useTime: Int
+    ): JSONObject {
+        val params = commonParams(token)
+        params.put("homework_id", homeworkId)
+        params.put("resource_id", resourceId)
+        params.put("seq_id", "")
+        params.put("use_time", useTime)
+        return post("m/homework/submit", params)
+    }
+
+    suspend fun homeworkScoreDetail(
+        token: String,
+        homeworkId: String,
+        resourceId: String,
+        parentAccountId: String
+    ): JSONObject {
+        val params = commonParams(token)
+        params.put("homework_id", homeworkId)
+        params.put("resource_id", resourceId)
+        if (parentAccountId.isNotEmpty()) params.put("parent_account_id", parentAccountId)
+        return post("g/homework/score-detail", params)
+    }
+
+    private fun nowText(): String {
+        val format = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.CHINA)
+        return format.format(java.util.Date())
+    }
+
     suspend fun download(url: String, target: File) = withContext(Dispatchers.IO) {
         val request = Request.Builder()
             .url(url)
