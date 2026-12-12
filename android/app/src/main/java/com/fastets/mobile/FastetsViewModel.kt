@@ -464,27 +464,37 @@ class FastetsViewModel(app: Application) : AndroidViewModel(app) {
         }
         val voice = settings.optString("edge_voice", "en-US-AriaNeural")
             .ifEmpty { "en-US-AriaNeural" }
-        try {
-            withContext(Dispatchers.IO) {
-                EdgeTts.default.saveToFile(
-                    text = text,
-                    audioFile = mp3,
-                    subtitleFile = null,
-                    subtitleFormat = SubtitleFormat.SRT
-                ) {
-                    this.voice = voice
-                    this.rate = rateString(wpm)
+        var edgeError: Exception? = null
+        for (attempt in 1..3) {
+            try {
+                mp3.delete()
+                withContext(Dispatchers.IO) {
+                    EdgeTts.default.saveToFile(
+                        text = text,
+                        audioFile = mp3,
+                        subtitleFile = null,
+                        subtitleFormat = SubtitleFormat.SRT
+                    ) {
+                        this.voice = voice
+                        this.rate = rateString(wpm)
+                    }
                 }
+                if (mp3.exists() && mp3.length() > 256) return
+                throw EtsException("Edge TTS 返回空音频")
+            } catch (error: Exception) {
+                edgeError = error
+                log("Edge TTS 第 $attempt/3 次失败：${error.message}", "warn")
+                if (attempt < 3) delay(1200L * attempt)
             }
-            if (mp3.exists() && mp3.length() > 256) return
-            throw EtsException("Edge TTS 返回空音频")
-        } catch (error: Exception) {
-            log("Edge TTS 失败，改用系统语音：${error.message}", "warn")
         }
         val wav = File(getApplication<Application>().cacheDir, "tts_fallback_${System.currentTimeMillis()}.wav")
         try {
             ttsEngine().synthesize(text, wav, wpm)
             withContext(Dispatchers.IO) { Mp3Encoder.encode(wav, mp3) }
+        } catch (systemError: Exception) {
+            throw EtsException(
+                "语音合成失败：Edge TTS（${edgeError?.message}）；系统语音（${systemError.message}）"
+            )
         } finally {
             wav.delete()
         }

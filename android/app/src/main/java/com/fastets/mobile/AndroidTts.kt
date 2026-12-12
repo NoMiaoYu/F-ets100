@@ -23,7 +23,7 @@ class AndroidTts(context: Context) {
     suspend fun synthesize(text: String, target: File, wpm: Int = 150) {
         val tts = engine ?: throw EtsException("系统 TTS 初始化失败")
         val ok = withTimeout(15_000) { ready.await() }
-        if (!ok) throw EtsException("系统没有可用的 TTS 引擎")
+        if (!ok) throw EtsException("系统没有可用的 TTS 引擎（可在系统设置里安装文字转语音引擎）")
         val language = tts.setLanguage(Locale.US)
         if (language == TextToSpeech.LANG_MISSING_DATA ||
             language == TextToSpeech.LANG_NOT_SUPPORTED
