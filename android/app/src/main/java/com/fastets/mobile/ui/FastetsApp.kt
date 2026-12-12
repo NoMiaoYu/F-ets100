@@ -627,26 +627,6 @@ private fun AccountScreen(vm: FastetsViewModel) {
                 }
             }
         }
-        item {
-            AppCard {
-                Row(verticalAlignment = Alignment.Top) {
-                    AppIconBadge(Icons.Rounded.Extension, appPrimary())
-                    Spacer(Modifier.width(12.dp))
-                    Column(Modifier.weight(1f)) {
-                        AppText(
-                            "LSPosed 模块（已内置）",
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Medium
-                        )
-                        AppText(
-                            vm.xposedStatus.ifEmpty { vm.lspStatus },
-                            fontSize = 11.sp,
-                            color = appMuted()
-                        )
-                    }
-                }
-            }
-        }
     }
 }
 

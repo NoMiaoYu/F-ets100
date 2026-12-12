@@ -12,8 +12,8 @@ android {
         applicationId 'com.fastets.mobile'
         minSdk 31
         targetSdk 37
-        versionCode 6
-        versionName '0.3.2'
+        versionCode 7
+        versionName '0.3.3'
     }
 
     buildTypes {
@@ -60,5 +60,4 @@ dependencies {
     implementation 'net.lingala.zip4j:zip4j:2.11.5'
     implementation(name: 'TAndroidLame-1.1', ext: 'aar')
     implementation 'com.github.i-am-dhruv:edge-tts-kotlin:v1.0.0'
-    compileOnly 'de.robv.android.xposed:api:82'
 }

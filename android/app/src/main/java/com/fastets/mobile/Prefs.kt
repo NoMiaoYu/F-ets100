@@ -69,14 +69,6 @@ class Prefs(context: Context) {
         get() = sp.getString("overlay_title", "").orEmpty()
         set(value) = sp.edit().putString("overlay_title", value).apply()
 
-    var xposedStatus: String
-        get() = sp.getString("xposed_status", "").orEmpty()
-        set(value) = sp.edit().putString("xposed_status", value).apply()
-
-    var requestParams: String
-        get() = sp.getString("request_params", "").orEmpty()
-        set(value) = sp.edit().putString("request_params", value).apply()
-
     fun settings(): JSONObject {
         val defaults = JSONObject(SettingsDefaults.JSON)
         val stored = settingsJson

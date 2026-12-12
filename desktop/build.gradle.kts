@@ -29,7 +29,7 @@ compose.desktop {
                 org.jetbrains.compose.desktop.application.dsl.TargetFormat.Deb
             )
             packageName = "FastETS"
-            packageVersion = "0.3.2"
+            packageVersion = "0.3.3"
         }
     }
 }

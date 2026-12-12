@@ -25,16 +25,14 @@
 ### Android 手机端
 
 - **原生 Compose 界面**，内置 **Miuix / Material** 两套主题，设置里可切换；支持跟随系统 / 浅色 / 深色，以及 9 种主题色。
-- **三种登录方式**：
-  1. 电脑端「账号 → 复制 Token」，手机粘贴导入。
-  2. 手机号 + 密码登录（设备需要验证时自动尝试绑定）。
-  3. LSPosed（模块已内置在主应用里）：在 LSPosed 模块列表启用 **FastETS Mobile**，作用域只勾选 E听说，强制停止并重开 E听说后自动把 Token 交给主应用；没装 LSPosed 时 App 会显示“不支持”。
+- **两种登录方式**：
+  1. 手机号 + 密码登录（设备需要验证时自动尝试绑定）。
+  2. 电脑端「账号 → 复制 Token」，手机粘贴导入。
 - **作业列表与解析**：词汇选择题、口语资源包都能解析并预览答案。
 - **悬浮答案**：显示在其他应用上层，可拖动、收起、展开。
 - **同步词汇直提**：选择题 + 单词跟读。跟读链路为 Edge 神经语音（系统 TTS 兜底）→ MP3 → OSS → 评分 XML → `g/homework/score-sync`。
 - **演练模式默认开启**，真实提交前会再次确认。
 - **提交音频可切换**：正常 TTS / 噪音 / 静音。
-- **LSPosed 模块只读且内置**：主应用本身同时是 Xposed 模块，仅作用于 `com.ets100.secondary`，不改官方数据、不需要密码，可随时禁用或卸载。
 - 整卷口语作业的手机端直提仍在开发中，请用桌面端完成。
 
 ## 免责声明
@@ -97,7 +95,7 @@ gradle run
 > 需要 Android 12 及以上，授予“显示在其他应用上层”权限。
 
 1. 从 Releases 下载 `FastETS-Mobile.apk` 安装。
-2. 登录：粘贴电脑端复制的 Token，或使用手机号密码；也可以在 LSPosed 模块列表启用本应用并只勾选 E听说。
+2. 登录：手机号 + 密码，或粘贴电脑端复制的 Token。
 3. 选作业 → **解析选中作业** → **显示答案**（悬浮窗）。
 4. 要直接完成同步词汇作业：关闭演练模式后点“完成作业”，选择题会提交选项，跟读题会合成语音并回传。
 
@@ -106,7 +104,7 @@ Release 里提供四个文件：
 - `FastETS-Setup-x64.msi`：Windows 安装包
 - `FastETS-Windows-x64.zip`：Windows 免安装版
 - `FastETS-Portable-x64.exe`：Windows 绿色便携单文件版
-- `FastETS-Mobile.apk`：Android 主应用（内置 LSPosed 只读模块）
+- `FastETS-Mobile.apk`：Android 主应用
 
 ## 目录结构
 
@@ -122,7 +120,6 @@ app/                 # Windows 桌面端（Python）
   packaging/         # 打包脚本（PyInstaller 规格、便携版启动器）
 android/             # Android 主应用（Kotlin + Compose）
   app/               # Miuix / Material 界面、协议、解析、TTS、OSS、提交
-  xposed/            # LSPosed 只读模块
 ui-react/            # 旧版 pywebview 桌面界面源码
 desktop/             # 新的原生桌面界面（Compose Multiplatform，Miuix / Material）
 ```

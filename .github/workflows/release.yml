@@ -100,7 +100,7 @@ jobs:
             - `FastETS-Setup-x64.msi`：Windows 安装包（开始菜单与桌面快捷方式）
             - `FastETS-Windows-x64.zip`：免安装版，解压后运行 `FastETS/FastETS.exe`
             - `FastETS-Portable-x64.exe`：绿色便携单文件版，双击即用，无需安装、无需管理员权限
-            - `FastETS-Mobile.apk`：Android 主应用（原生 Compose，Miuix / Material 两套主题），同时内置 LSPosed 只读模块
+            - `FastETS-Mobile.apk`：Android 主应用（原生 Compose，Miuix / Material 两套主题）
 
             - 默认开启演练模式（不提交）
             - 声音页可管理本地 XTTS v2 免费克隆模型（安装依赖 / 下载 / 启停 / 删除），默认 GPU 推理，失败回退 CPU

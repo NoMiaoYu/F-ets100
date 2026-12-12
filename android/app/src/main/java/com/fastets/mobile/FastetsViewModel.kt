@@ -58,7 +58,6 @@ class FastetsViewModel(app: Application) : AndroidViewModel(app) {
     private var lastToken = prefs.token
     private var pendingToken = ""
     private var pendingAccounts: List<AccountOption> = emptyList()
-    private var lastXposedStatus = prefs.xposedStatus
     private var job: Job? = null
     private var cancelRequested = false
 
@@ -90,38 +89,16 @@ class FastetsViewModel(app: Application) : AndroidViewModel(app) {
         private set
     var accountPicker by mutableStateOf<List<AccountOption>?>(null)
         private set
-    var xposedStatus by mutableStateOf(prefs.xposedStatus)
-        private set
-    var lspStatus by mutableStateOf(LspStatus.detect(app))
-        private set
     val logs = mutableStateListOf<LogEntry>()
 
     val skin: Skin
         get() = if (settings.optString("theme") == "material") Skin.Material else Skin.Miuix
 
     init {
-        applyRequestParams()
         if (loggedIn) refresh("all")
     }
 
-    private fun applyRequestParams() {
-        val raw = prefs.requestParams
-        if (raw.isEmpty()) return
-        try {
-            EtsClient.paramTemplate = JSONObject(raw)
-        } catch (ignored: Exception) {
-        }
-    }
-
     fun onResume() {
-        applyRequestParams()
-        lspStatus = LspStatus.detect(getApplication())
-        val status = prefs.xposedStatus
-        if (status.isNotEmpty() && status != lastXposedStatus) {
-            lastXposedStatus = status
-            xposedStatus = status
-            log("Xposed：$status")
-        }
         if (prefs.token != lastToken) {
             lastToken = prefs.token
             loggedIn = prefs.isLoggedIn()
@@ -307,7 +284,6 @@ class FastetsViewModel(app: Application) : AndroidViewModel(app) {
             prefs.token = token
             lastToken = token
             loggedIn = true
-            applyRequestParams()
             if (resolveAccount()) {
                 log("Token 已导入：${prefs.grade} ${prefs.account}".trim())
             } else {
