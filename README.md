@@ -27,8 +27,9 @@
 - **原生 Compose 界面**，内置 **Miuix / Material** 两套主题，设置里可切换；支持跟随系统 / 浅色 / 深色，以及 9 种主题色。
 - **手机端获取 Token 的三种方式**（都不需要电脑）：
   1. 手机号 + 密码直接登录（设备需要验证时自动尝试绑定）。
-  2. **一键读取**：账号页「从 E听说 读取 Token（root）」，用 root 读取官方 App 已登录的 token。
+  2. **一键读取**：先在 KernelSU / Magisk 管理器里给本应用授权 root，再打开官方 E听说 登录，然后点账号页「从 E听说 读取 Token（root）」。
   3. **手动读取**：用 MT管理器 打开 `/data/data/com.ets100.secondary/shared_prefs/sys_common_setup_key.xml`，复制 `login_user_token` 的值（`eyJ` 开头）。
+  - 也支持 **Shizuku**：安装 Shizuku 并**以 root 启动**、在 Shizuku 里授权本应用后，同一个按钮会自动走 Shizuku；用 ADB 启动的 Shizuku 读不到其他应用的私有数据。
   - 另有电脑端「账号 → 复制 Token」用于跨设备。
 - **作业列表与解析**：词汇选择题、口语资源包都能解析并预览答案。
 - **悬浮答案**：显示在其他应用上层，可拖动、收起、展开。

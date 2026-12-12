@@ -277,15 +277,21 @@ class FastetsViewModel(app: Application) : AndroidViewModel(app) {
         if (busy.isNotEmpty()) return
         viewModelScope.launch {
             busy = "login"
-            val token = withContext(Dispatchers.IO) { EtsTokenReader.read() }
+            val result = withContext(Dispatchers.IO) { EtsTokenReader.read(getApplication()) }
             busy = ""
-            if (token.isEmpty()) {
-                toast = "读取失败：请允许 root 授权，并确认官方 E听说 已登录"
-                log("从 E听说 读取 Token 失败", "warn")
+            if (result.token.isEmpty()) {
+                if (result.needsShizukuPermission) {
+                    runCatching { rikka.shizuku.Shizuku.requestPermission(2001) }
+                    toast = "请在 Shizuku 弹窗里允许授权，然后再点一次"
+                } else {
+                    toast = result.message
+                }
+                log("从 E听说 读取 Token 失败：${result.message}", "warn")
+                android.util.Log.w("FastETS-TOKEN", "final: ${result.message}")
                 return@launch
             }
-            log("从 E听说 读取到 Token（${token.length} 字符）")
-            importToken(token)
+            log("从 E听说 读取到 Token（${result.token.length} 字符）")
+            importToken(result.token)
         }
     }
 

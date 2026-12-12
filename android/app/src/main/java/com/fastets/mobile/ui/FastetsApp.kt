@@ -1084,8 +1084,12 @@ private val TOKEN_HELP = """
 1. 手机号 + 密码（推荐，非 root 可用）
    在「手机号与密码」卡片里直接登录。
 2. root 一键读取（仅 root）
-   官方 E听说 登录后，点「从 E听说 读取 Token（root）」，
-   在 KernelSU 弹窗里允许一次即可。
+   先在 KernelSU 管理器 → 超级用户 里给 FastETS 授权，
+   再确认官方 E听说 已登录，回到本页点
+   「从 E听说 读取 Token（root）」。
+   KernelSU 不会在 App 里弹授权窗。
+   也可以用 Shizuku（需以 root 启动）：安装 Shizuku 并授权本应用后，
+   点同一个按钮会自动走 Shizuku；ADB 启动的 Shizuku 读不到其他 App 数据。
 
 没有 root：
 3. 从电脑复制（推荐）
