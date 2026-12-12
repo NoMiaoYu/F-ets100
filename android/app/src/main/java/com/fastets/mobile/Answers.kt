@@ -19,6 +19,30 @@ object PackLoader {
             readJson(content)
         }
 
+    /** The 卷面 ``res.json`` of a template zip (练习/专练 packs), empty when absent. */
+    suspend fun loadTemplate(context: Context, url: String): JSONObject =
+        withContext(Dispatchers.IO) {
+            val hash = md5Hex(url.toByteArray(Charsets.UTF_8))
+            val dir = File(context.filesDir, "templates/$hash")
+            findFile(dir, "res.json")?.let { return@withContext readJson(it) }
+            val zip = File(context.cacheDir, "tmpl_$hash.zip")
+            if (!zip.exists() || zip.length() < 1024) {
+                EtsClient.download(url, zip)
+            }
+            if (dir.exists()) dir.deleteRecursively()
+            dir.mkdirs()
+            val password = runCatching { zipPassword(zip) }.getOrNull()
+            try {
+                ZipFile(zip, (password ?: "").toCharArray())
+                    .extractAll(dir.absolutePath)
+            } catch (error: Exception) {
+                if (dir.exists()) dir.deleteRecursively()
+                dir.mkdirs()
+                ZipFile(zip).extractAll(dir.absolutePath)
+            }
+            findFile(dir, "res.json")?.let { readJson(it) } ?: JSONObject()
+        }
+
     /** The official 卷面 XML (``paper.res``) of the pack, empty when absent. */
     suspend fun loadRes(context: Context, url: String): String =
         withContext(Dispatchers.IO) {
@@ -187,176 +211,73 @@ object OralPaper {
         homework: Homework,
         baseUrl: String
     ): JSONObject {
+        val item = HomeworkItem(
+            id = homework.id,
+            name = homework.name,
+            status = homework.raw.optString("status"),
+            contents = homework.contents,
+            raw = homework.raw,
+            baseUrl = baseUrl
+        )
+        return try {
+            preview(item, PaperLoader.load(context, item))
+        } catch (error: Exception) {
+            errorPaper(item, error.message.orEmpty())
+        }
+    }
+
+    private fun errorPaper(item: HomeworkItem, message: String): JSONObject {
+        val question = JSONObject()
+            .put("order", 1)
+            .put("kind", "提示")
+            .put("answers", JSONArray().put(message.ifEmpty { "解析失败" }))
+        val section = JSONObject()
+            .put("group_name", "解析结果")
+            .put("structure_type", "error")
+            .put("questions", JSONArray().put(question))
+        return JSONObject()
+            .put("id", item.id)
+            .put("name", item.name)
+            .put("sections", JSONArray().put(section))
+    }
+
+    private fun preview(item: HomeworkItem, paper: LoadedPaper): JSONObject {
         val sections = JSONArray()
-        val contents = homework.contents
-        for (index in 0 until contents.length()) {
-            val content = contents.optJSONObject(index) ?: continue
-            val group = content.optString("group_name").ifEmpty { "大题 ${index + 1}" }
-            val rawUrl = content.optString("url")
-            val section = JSONObject().put("group_name", group)
-            if (rawUrl.isEmpty()) {
-                section.put("structure_type", "empty")
-                section.put(
-                    "questions",
-                    JSONArray().put(
-                        JSONObject()
-                            .put("order", 1)
-                            .put("kind", "提示")
-                            .put("answers", JSONArray().put("这个作业没有可下载的资源包"))
-                    )
-                )
-                sections.put(section)
-                continue
+        for (section in paper.sections) {
+            val questions = JSONArray()
+            for (question in section.questions) {
+                val row = JSONObject()
+                    .put("order", question.order)
+                    .put("kind", question.kind)
+                    .put("structure_type", question.structureType)
+                    .put("answers", JSONArray(question.answers))
+                    .put("read_text", question.readText)
+                if (question.correctAnswer.isNotEmpty()) {
+                    row.put("correct_answer", question.correctAnswer)
+                }
+                if (question.options.length() > 0) {
+                    row.put("options", question.options)
+                }
+                if (question.answerCandidates.size > 1) {
+                    row.put("answer_candidates", JSONArray(question.answerCandidates))
+                }
+                if (question.recordPerSegment) {
+                    row.put("record_per_segment", true)
+                    row.put("sentences", JSONArray(question.sentences))
+                }
+                questions.put(row)
             }
-            val url = if (rawUrl.startsWith("http://") || rawUrl.startsWith("https://")) {
-                rawUrl
-            } else {
-                baseUrl.trimEnd('/') + "/" + rawUrl.trimStart('/')
-            }
-            try {
-                val payload = PackLoader.load(context, url)
-                val type = payload.optString("structure_type")
-                val info = payload.optJSONObject("info") ?: JSONObject()
-                section.put("structure_type", type)
-                section.put("questions", questions(type, info))
-            } catch (error: Exception) {
-                section.put("structure_type", "error")
-                section.put(
-                    "questions",
-                    JSONArray().put(
-                        JSONObject()
-                            .put("order", 1)
-                            .put("kind", "解析失败")
-                            .put("answers", JSONArray().put("解析失败：${error.message}"))
-                    )
-                )
-            }
-            sections.put(section)
-        }
-        return JSONObject()
-            .put("id", homework.id)
-            .put("name", homework.name)
-            .put("sections", sections)
-    }
-
-    private fun questions(type: String, info: JSONObject): JSONArray {
-        return when (type) {
-            "collector.role", "collector.dialogue", "collector.3q5a" -> role(type, info)
-            "collector.read" -> one(type, "朗读短文", PackLoader.clean(info.optString("value")))
-            "collector.picture" -> one(
-                type,
-                "看图说话",
-                PackLoader.clean(PackLoader.firstValue(info.optJSONArray("std")))
-                    .ifEmpty { PackLoader.clean(info.optString("value")) }
-            )
-            "collector.choose" -> choose(type, info)
-            "collector.fill" -> fill(type, info)
-            "collector.repeat_essay", "collector.repeat_dialogue" -> repeat(type, info)
-            else -> one(type, "答案", PackLoader.clean(info.optString("value")))
-        }
-    }
-
-    private fun role(type: String, info: JSONObject): JSONArray {
-        val result = JSONArray()
-        val items = info.optJSONArray("question")
-        if (items == null) {
-            val text = PackLoader.clean(info.optString("value"))
-            if (text.isNotEmpty()) result.put(question(type, 1, "答案", listOf(text)))
-            return result
-        }
-        for (index in 0 until items.length()) {
-            val item = items.optJSONObject(index) ?: continue
-            val candidates = PackLoader.allValues(item.optJSONArray("std"))
-            val answer = candidates.firstOrNull()
-                ?: PackLoader.clean(item.optString("ask"))
-            val q = question(type, index + 1, "答案", if (answer.isEmpty()) emptyList() else listOf(answer))
-            if (candidates.size > 1) {
-                q.put("answer_candidates", JSONArray(candidates))
-            }
-            result.put(q)
-        }
-        return result
-    }
-
-    private fun choose(type: String, info: JSONObject): JSONArray {
-        val result = JSONArray()
-        val items = info.optJSONArray("xtlist") ?: return result
-        for (index in 0 until items.length()) {
-            val item = items.optJSONObject(index) ?: continue
-            val prompt = PackLoader.clean(item.optString("xt_nr"))
-                .ifEmpty { "第 ${index + 1} 题" }
-            val answer = PackLoader.clean(item.optString("answer"))
-            val q = question(type, index + 1, "选择", if (answer.isEmpty()) emptyList() else listOf(answer))
-            q.put("read_text", prompt)
-            result.put(q)
-        }
-        return result
-    }
-
-    private fun fill(type: String, info: JSONObject): JSONArray {
-        val result = JSONArray()
-        val items = info.optJSONArray("std") ?: return result
-        for (index in 0 until items.length()) {
-            val item = items.optJSONObject(index) ?: continue
-            val text = PackLoader.clean(item.optString("value"))
-            if (text.isNotEmpty()) {
-                result.put(question(type, index + 1, "填空", listOf(text)))
-            }
-        }
-        return result
-    }
-
-    private fun repeat(type: String, info: JSONObject): JSONArray {
-        val questions = JSONArray()
-        val sublist = info.optJSONArray("sublist")
-        if (sublist != null && sublist.length() > 0) {
-            val sentences = JSONArray()
-            for (index in 0 until sublist.length()) {
-                val item = sublist.optJSONObject(index) ?: continue
-                val text = PackLoader.clean(item.optString("text"))
-                if (text.isNotEmpty()) sentences.put(text)
-            }
-            questions.put(
+            sections.put(
                 JSONObject()
-                    .put("order", 1)
-                    .put("kind", "跟读")
-                    .put("structure_type", type)
-                    .put("record_per_segment", true)
-                    .put("sentences", sentences)
-                    .put("answers", JSONArray())
+                    .put("group_name", section.groupName)
+                    .put("structure_type", section.structureType)
+                    .put("questions", questions)
             )
-            return questions
         }
-        val text = PackLoader.clean(info.optString("value"))
-        if (text.isNotEmpty()) {
-            questions.put(question(type, 1, "跟读", listOf(text)))
-        }
-        return questions
-    }
-
-    private fun one(type: String, kind: String, text: String): JSONArray {
-        val result = JSONArray()
-        if (text.isNotEmpty()) {
-            result.put(question(type, 1, kind, listOf(text)))
-        }
-        return result
-    }
-
-    private fun question(
-        type: String,
-        order: Int,
-        kind: String,
-        answers: List<String>
-    ): JSONObject {
-        val array = JSONArray()
-        for (answer in answers) array.put(answer)
-        val text = answers.firstOrNull().orEmpty()
         return JSONObject()
-            .put("order", order)
-            .put("kind", kind)
-            .put("structure_type", type)
-            .put("answers", array)
-            .put("read_text", text)
+            .put("id", item.id)
+            .put("name", item.name)
+            .put("sections", sections)
     }
 }
 

@@ -28,7 +28,7 @@ data class PaperQuestion(
     val sentences: List<String> = emptyList(),
     val recordPerSegment: Boolean = false,
     val segmentMaxScores: List<Double> = emptyList(),
-    val paperCategory: String = "",
+    var paperCategory: String = "",
     val keywords: List<String> = emptyList(),
     val segmentOrders: List<Int> = emptyList()
 ) {

@@ -319,6 +319,14 @@ class Completer:
             homework.get("base_url") or config.ETS_CDN_BASE_URL
         )
         contents = homework.get("contents") or []
+        structs = (homework.get("raw") or {}).get("structs") or []
+        if not contents and structs:
+            sections = self._load_structs(
+                homework, base_url, homework_id, set_id, resource_id
+            )
+            if not sections:
+                raise EtsApiError(f"作业「{homework.get('name')}」没有解析出题目")
+            return LoadedPaper(homework, sections)
         if not contents:
             raw = homework.get("raw") or {}
             if (
@@ -329,7 +337,10 @@ class Completer:
                     f"作业「{homework.get('name')}」是同步词汇训练，"
                     "走的是单词模块而不是 zip 资源包，当前版本还不支持"
                 )
-            raise EtsApiError(f"作业「{homework.get('name')}」没有可下载的内容")
+            raise EtsApiError(
+                f"作业「{homework.get('name')}」是练习集：题目要在官方 App 里"
+                "选择题组后才会出现在作业里，当前作业行没有题目数据"
+            )
 
         sections: List[paper_mod.Section] = []
         offsets: Dict[str, int] = {}
@@ -410,6 +421,147 @@ class Completer:
                 )
 
         return LoadedPaper(homework, sections)
+
+    def _load_structs(
+        self,
+        homework: Dict[str, Any],
+        base_url: str,
+        homework_id: str,
+        set_id: str,
+        resource_id: str,
+    ) -> List[paper_mod.Section]:
+        """解析作业行里的 structs（练习/专练形态）。
+
+        这类作业没有 contents，资源包直接挂在 structs[].contents 里，
+        卷面由 structs[].template 的 res.json 描述。
+        """
+        raw = homework.get("raw") or {}
+        sections: List[paper_mod.Section] = []
+
+        def unpack(url: str) -> Any:
+            data = self._download(url)
+            target = config.papers_cache_dir() / crypto.md5_hex(url)
+            try:
+                zipcrypto.extract_resource_pack(data, target)
+            except zipcrypto.ResourcePackError:
+                import io
+                import shutil
+                import zipfile
+
+                if target.exists():
+                    for child in target.iterdir():
+                        if child.is_dir():
+                            shutil.rmtree(child, ignore_errors=True)
+                target.mkdir(parents=True, exist_ok=True)
+                with zipfile.ZipFile(io.BytesIO(data)) as archive:
+                    archive.extractall(target)
+            return target
+
+        def make_section(
+            payload_path: Any, pack: Dict[str, Any], group_name: str
+        ) -> Optional[paper_mod.Section]:
+            payload = zipcrypto.read_content_json(payload_path)
+            url = str(pack.get("url") or "")
+            return paper_mod.parse_content_json(
+                payload,
+                homework_id,
+                url,
+                group_name,
+                context_base=context_base,
+                order_offset=0,
+                paper_res=None,
+            )
+
+        for struct in raw.get("structs") or []:
+            if not isinstance(struct, dict):
+                continue
+            packs = [
+                item for item in (struct.get("contents") or []) if isinstance(item, dict)
+            ]
+            if not packs:
+                continue
+            by_code = {
+                str(item.get("code_id") or ""): item
+                for item in packs
+                if item.get("code_id")
+            }
+            context_base = {
+                "resource_id": str(resource_id),
+                "set_id": str(struct.get("set_id") or set_id or ""),
+            }
+            template = struct.get("template") or {}
+            res: Dict[str, Any] = {}
+            if template.get("url"):
+                target = unpack(_join_url(base_url, str(template.get("url"))))
+                res_path = target / "res.json"
+                if not res_path.exists():
+                    candidates = list(target.rglob("res.json"))
+                    res_path = candidates[0] if candidates else None
+                if res_path is not None and res_path.exists():
+                    import json as _json
+
+                    res = _json.loads(res_path.read_text(encoding="utf-8-sig"))
+
+            exam_types = res.get("exam_type_list") or []
+            if exam_types:
+                for exam_type in exam_types:
+                    type_name = str(exam_type.get("exam_type_name") or "")
+                    type_score = float(exam_type.get("exam_type_score") or 0)
+                    for exam in exam_type.get("exam_list") or []:
+                        code = (
+                            str(exam.get("exam_id") or "")
+                            .replace("{", "")
+                            .replace("}", "")
+                        )
+                        pack = by_code.get(code)
+                        if not pack:
+                            continue
+                        url = _join_url(base_url, str(pack.get("url") or ""))
+                        if not url:
+                            continue
+                        target = unpack(url)
+                        section = make_section(
+                            target, pack, type_name or str(pack.get("group_name") or "")
+                        )
+                        if section is None:
+                            continue
+                        score = float(exam.get("exam_score") or 0) or type_score
+                        official = exam.get("question_list") or []
+                        category = str(
+                            (official[0] if official else {}).get("evaluation_type") or ""
+                        )
+                        if score:
+                            section.max_score = score
+                        for question in section.questions:
+                            if category:
+                                question.paper_category = category
+                            if not question.context.get("entity_id") and pack.get(
+                                "real_id"
+                            ):
+                                question.context["entity_id"] = str(
+                                    pack.get("real_id")
+                                )
+                        sections.append(section)
+            else:
+                for pack in packs:
+                    url = _join_url(base_url, str(pack.get("url") or ""))
+                    if not url:
+                        continue
+                    target = unpack(url)
+                    section = make_section(
+                        target,
+                        pack,
+                        str(pack.get("group_name") or struct.get("set_name") or ""),
+                    )
+                    if section is None or not section.questions:
+                        continue
+                    for question in section.questions:
+                        if not question.context.get("entity_id") and pack.get(
+                            "real_id"
+                        ):
+                            question.context["entity_id"] = str(pack.get("real_id"))
+                    sections.append(section)
+        return sections
 
     def load_local_set(
         self, set_dir: Path, set_id: str, resource_id: str = ""

@@ -128,8 +128,13 @@ def status() -> Dict[str, Any]:
     with _lock:
         state = dict(_state)
         loaded = _model is not None
+    presence = (pydeps_dir() / "TTS").exists() or (pydeps_dir() / "coqui_tts").exists()
+    with _lock:
+        tail = list(_state.get("install_tail") or [])
     return {
         "dependency": dependency,
+        "dependency_present": presence,
+        "install_tail": tail,
         "torch": torch,
         "model_present": (model_dir() / "model.pth").exists(),
         "model_bytes": size,
@@ -161,6 +166,8 @@ def _start_worker(kind: str, job: Callable[[], str]) -> Dict[str, Any]:
         _state["busy"] = kind
         _state["error"] = ""
         _state["message"] = ""
+        if kind == "installing":
+            _state["install_tail"] = []
 
         def run() -> None:
             global _worker
@@ -171,6 +178,7 @@ def _start_worker(kind: str, job: Callable[[], str]) -> Dict[str, Any]:
             except Exception as exc:  # noqa: BLE001 - surfaced through status()
                 with _lock:
                     _state["error"] = str(exc)
+                    _state["message"] = str(exc)[:180]
             finally:
                 with _lock:
                     _state["busy"] = ""
@@ -210,24 +218,63 @@ def _find_python() -> List[str]:
     return []
 
 
+def _has_nvidia_gpu() -> bool:
+    if os.name != "nt":
+        return bool(shutil.which("nvidia-smi"))
+    return bool(
+        shutil.which("nvidia-smi")
+        or Path(r"C:\Windows\System32\nvidia-smi.exe").exists()
+    )
+
+
+def _pip_stream(python: List[str], args: List[str]) -> int:
+    command = [*python, "-m", "pip", "install", "--upgrade", "--target", str(pydeps_dir()), *args]
+    try:
+        process = subprocess.Popen(
+            command,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            errors="replace",
+            bufsize=1,
+        )
+    except Exception as exc:  # noqa: BLE001
+        raise RuntimeError(f"无法启动 pip：{exc}") from exc
+    tail: List[str] = []
+    assert process.stdout is not None
+    for line in iter(process.stdout.readline, ""):
+        line = line.strip()
+        if not line:
+            continue
+        with _lock:
+            _state["message"] = line[:180]
+            _state["install_tail"] = (tail + [line[:180]])[-6:]
+        tail.append(line[:180])
+    return process.wait()
+
+
 def _install_job(python: List[str]) -> str:
-    command = [
-        *python,
-        "-m",
-        "pip",
-        "install",
-        "--upgrade",
-        "--target",
-        str(pydeps_dir()),
-        PIP_PACKAGE,
-    ]
-    proc = subprocess.run(command, capture_output=True, text=True)
-    if proc.returncode != 0:
-        tail = (proc.stderr or proc.stdout or "").strip().splitlines()[-6:]
-        raise RuntimeError("依赖安装失败：" + " / ".join(tail))
+    packages = ["torch", "torchaudio", PIP_PACKAGE]
+    code = 1
+    if _has_nvidia_gpu():
+        with _lock:
+            _state["message"] = "检测到 NVIDIA 显卡，安装 CUDA 版 PyTorch…"
+        code = _pip_stream(
+            python,
+            ["--index-url", "https://download.pytorch.org/whl/cu126", *packages],
+        )
+    if code != 0:
+        with _lock:
+            _state["message"] = "改用 CPU 版 PyTorch 安装…"
+        code = _pip_stream(python, packages)
+    if code != 0:
+        raise RuntimeError("依赖安装失败，请查看上一条日志")
     _probe.clear()
     importlib.invalidate_caches()
-    return f"依赖安装完成（{PIP_PACKAGE}）"
+    dep = _probe_dependency()
+    if dep["installed"]:
+        return f"依赖安装完成（{PIP_PACKAGE} + torch）"
+    return "安装完成但导入失败：" + str(dep["message"])[:180]
 
 
 def _download_job() -> str:

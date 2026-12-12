@@ -132,49 +132,8 @@ class OralCompleter(
 
     // -- paper -------------------------------------------------------------
 
-    private suspend fun loadPaper(homework: HomeworkItem): LoadedPaper {
-        val contents = homework.contents
-        if (contents.length() == 0) throw EtsException("作业「${homework.name}」没有可下载的内容")
-        val baseUrl = homework.baseUrl.ifEmpty { "https://cdn.subject.ets100.com" }
-        val resourceId = homework.raw.optString("resource_id")
-        val setId = homework.raw.optString("set_id")
-        val contextBase = JSONObject()
-            .put("resource_id", resourceId)
-            .put("set_id", setId)
-        val sections = mutableListOf<PaperSection>()
-        val offsets = mutableMapOf<String, Int>()
-        for (index in 0 until contents.length()) {
-            if (cancelled()) throw EtsException("已停止")
-            val content = contents.optJSONObject(index) ?: continue
-            val groupName = content.optString("group_name")
-            val rawUrl = content.optString("url")
-            if (rawUrl.isEmpty()) continue
-            val url = if (rawUrl.startsWith("http://") || rawUrl.startsWith("https://")) {
-                rawUrl
-            } else {
-                baseUrl.trimEnd('/') + "/" + rawUrl.trimStart('/')
-            }
-            onProgress(index * 100 / maxOf(contents.length(), 1), "下载资源包 ${index + 1}/${contents.length()}：$groupName")
-            pauseRequest()
-            val payload = PackLoader.load(context, url)
-            val paperRes = PaperRes.parse(PackLoader.loadRes(context, url))
-            val offset = offsets[groupName] ?: 0
-            val section = PaperParser.parseContentJson(
-                payload,
-                homework.id,
-                rawUrl,
-                groupName,
-                contextBase,
-                offset,
-                paperRes
-            )
-            sections.add(section)
-            offsets[groupName] = offset + section.questions.size
-            onEvent("大题 ${groupName.ifEmpty { "未命名" }}：${section.questions.size} 题")
-        }
-        if (sections.isEmpty()) throw EtsException("该作业没有解析出任何大题")
-        return LoadedPaper(homework.id, homework.name, sections)
-    }
+    private suspend fun loadPaper(homework: HomeworkItem): LoadedPaper =
+        PaperLoader.load(context, homework)
 
     private fun buildSegments(question: PaperQuestion): List<String> {
         val override = pickAnswer(question)

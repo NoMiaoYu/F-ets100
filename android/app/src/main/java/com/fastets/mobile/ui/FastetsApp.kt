@@ -328,7 +328,7 @@ private fun ActionCard(vm: FastetsViewModel, dryRun: Boolean, onNeedConfirm: () 
         }
         Spacer(Modifier.height(6.dp))
         AppText(
-            "手机端支持词汇选择题与跟读；口语大题的完整提交流程仍在开发。",
+            "手机端与电脑端功能一致：词汇、口语全题型都可解析与提交（本地 XTTS 部署除外）。",
             fontSize = 11.sp,
             color = appMuted()
         )

@@ -24,6 +24,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -1104,10 +1105,17 @@ private fun xttsSummary(xtts: JSONObject): String {
     val torch = xtts.optJSONObject("torch") ?: JSONObject()
     val bytes = xtts.optLong("model_bytes")
     val lines = mutableListOf<String>()
+    val present = xtts.optBoolean("dependency_present")
     lines += if (dependency.optBoolean("installed")) {
         "依赖：已安装 " + dependency.optString("version")
+    } else if (present) {
+        "依赖：已安装但导入失败（点「重新安装依赖」）"
     } else {
         "依赖：未安装（点「安装依赖」，需要系统 Python 3.9–3.13）"
+    }
+    if (!dependency.optBoolean("installed") && present) {
+        val reason = dependency.optString("message")
+        if (reason.isNotEmpty()) lines += "原因：" + reason.take(140)
     }
     lines += if (xtts.optBoolean("model_present")) {
         "模型：已下载 " + "%.2f".format(bytes / 1073741824.0) + " GB"
@@ -1122,7 +1130,7 @@ private fun xttsSummary(xtts: JSONObject): String {
     lines += when {
         xtts.optString("busy") == "downloading" ->
             "状态：下载中 " + (xtts.optDouble("progress") * 100).toInt() + "%"
-        xtts.optString("busy") == "installing" -> "状态：正在安装依赖…"
+        xtts.optString("busy") == "installing" -> "状态：正在安装依赖（下载量较大，请等待）"
         xtts.optString("busy") == "loading" -> "状态：正在加载模型…"
         xtts.optBoolean("loaded") -> "状态：运行中（" + xtts.optString("device") + "）"
         else -> "状态：未加载"
@@ -1247,14 +1255,33 @@ private fun VoiceScreen(
                 )
                 Spacer(Modifier.height(10.dp))
                 AppText(xttsSummary(xtts), fontSize = 12.sp)
-                Spacer(Modifier.height(12.dp))
-                val busy = xtts.optString("busy").isNotEmpty()
+                val busyKind = xtts.optString("busy")
+                val busy = busyKind.isNotEmpty()
                 val dependencyReady = xtts.optJSONObject("dependency")?.optBoolean("installed") == true
+                val dependencyPresent = xtts.optBoolean("dependency_present")
                 val modelReady = xtts.optBoolean("model_present")
                 val loaded = xtts.optBoolean("loaded")
+                if (busy) {
+                    Spacer(Modifier.height(10.dp))
+                    if (busyKind == "downloading") {
+                        val progress = xtts.optDouble("progress", 0.0).toFloat().coerceIn(0f, 1f)
+                        LinearProgressIndicator(
+                            progress = { progress },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    } else {
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    }
+                    val tail = xtts.optJSONArray("install_tail")
+                    if (tail != null && tail.length() > 0) {
+                        Spacer(Modifier.height(4.dp))
+                        AppText(tail.optString(tail.length() - 1), fontSize = 11.sp, color = appMuted(), maxLines = 1)
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     AppButton(
-                        "安装依赖",
+                        if (dependencyPresent && !dependencyReady) "重新安装依赖" else "安装依赖",
                         { onXttsAction("xtts_install") },
                         primary = false,
                         enabled = !dependencyReady && !busy
