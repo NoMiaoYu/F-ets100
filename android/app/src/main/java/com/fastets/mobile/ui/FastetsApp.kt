@@ -573,7 +573,7 @@ private fun AccountScreen(vm: FastetsViewModel) {
                     Spacer(Modifier.width(12.dp))
                     Column {
                         AppText("Token 登录", fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                        AppText("从电脑版复制，或由 LSPosed 模块自动填入", fontSize = 11.sp, color = appMuted())
+                        AppText("从电脑版复制，或在手机上用 root 一键读取", fontSize = 11.sp, color = appMuted())
                     }
                 }
                 Spacer(Modifier.height(12.dp))
@@ -582,6 +582,14 @@ private fun AccountScreen(vm: FastetsViewModel) {
                 AppButton(
                     "导入 Token",
                     { vm.importToken(token) },
+                    enabled = vm.busy.isEmpty(),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(Modifier.height(8.dp))
+                AppButton(
+                    "从 E听说 读取 Token（root）",
+                    { vm.importTokenFromEts() },
+                    primary = false,
                     enabled = vm.busy.isEmpty(),
                     modifier = Modifier.fillMaxWidth()
                 )

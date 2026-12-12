@@ -273,6 +273,22 @@ class FastetsViewModel(app: Application) : AndroidViewModel(app) {
         log("已显示悬浮答案：${paper.optString("name")}")
     }
 
+    fun importTokenFromEts() {
+        if (busy.isNotEmpty()) return
+        viewModelScope.launch {
+            busy = "login"
+            val token = withContext(Dispatchers.IO) { EtsTokenReader.read() }
+            busy = ""
+            if (token.isEmpty()) {
+                toast = "读取失败：请允许 root 授权，并确认官方 E听说 已登录"
+                log("从 E听说 读取 Token 失败", "warn")
+                return@launch
+            }
+            log("从 E听说 读取到 Token（${token.length} 字符）")
+            importToken(token)
+        }
+    }
+
     fun importToken(value: String) {
         val token = value.trim()
         if (token.isEmpty()) {
