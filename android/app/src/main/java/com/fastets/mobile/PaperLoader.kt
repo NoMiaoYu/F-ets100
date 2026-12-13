@@ -8,10 +8,6 @@ import org.json.JSONObject
 object PaperLoader {
     suspend fun load(context: Context, homework: HomeworkItem): LoadedPaper {
         if (homework.isWord) throw EtsException("词汇作业走单词模块")
-        val contents = homework.contents
-        if (contents.length() > 0) {
-            return loadContents(context, homework, contents)
-        }
         val structs = JSONArray()
         val multi = homework.raw.optJSONArray("structs")
         if (multi != null) {
@@ -21,6 +17,10 @@ object PaperLoader {
         }
         homework.raw.optJSONObject("struct")?.let { structs.put(it) }
         if (structs.length() == 0) {
+            val contents = homework.contents
+            if (contents.length() > 0) {
+                return loadContents(context, homework, contents)
+            }
             throw EtsException(
                 "这条作业是练习集：题目要在官方 App 里选择题组后才会出现在作业里，当前作业行没有题目数据"
             )

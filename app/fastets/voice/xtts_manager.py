@@ -254,26 +254,34 @@ def _pip_stream(python: List[str], args: List[str]) -> int:
 
 
 def _install_job(python: List[str]) -> str:
-    packages = ["torch", "torchaudio", PIP_PACKAGE]
+    # PyTorch CUDA wheels and coqui-tts live on different indexes. Install
+    # them separately so a CUDA index does not make coqui-tts disappear.
     code = 1
     if _has_nvidia_gpu():
         with _lock:
             _state["message"] = "检测到 NVIDIA 显卡，安装 CUDA 版 PyTorch…"
         code = _pip_stream(
             python,
-            ["--index-url", "https://download.pytorch.org/whl/cu126", *packages],
+            ["--index-url", "https://download.pytorch.org/whl/cu126", "torch", "torchaudio"],
         )
     if code != 0:
         with _lock:
-            _state["message"] = "改用 CPU 版 PyTorch 安装…"
-        code = _pip_stream(python, packages)
+            _state["message"] = "安装 CPU 版 PyTorch / Torchaudio…"
+        code = _pip_stream(python, ["torch", "torchaudio"])
     if code != 0:
-        raise RuntimeError("依赖安装失败，请查看上一条日志")
+        raise RuntimeError("PyTorch 安装失败，请查看安装日志")
+
+    with _lock:
+        _state["message"] = "安装 Coqui TTS…"
+    code = _pip_stream(python, [PIP_PACKAGE])
+    if code != 0:
+        raise RuntimeError("Coqui TTS 安装失败，请查看安装日志")
+
     _probe.clear()
     importlib.invalidate_caches()
     dep = _probe_dependency()
     if dep["installed"]:
-        return f"依赖安装完成（{PIP_PACKAGE} + torch）"
+        return f"依赖安装完成（{PIP_PACKAGE} + torch + torchaudio）"
     return "安装完成但导入失败：" + str(dep["message"])[:180]
 
 

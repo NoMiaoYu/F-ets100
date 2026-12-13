@@ -42,7 +42,22 @@ class Homework(val raw: JSONObject) {
     val isWord: Boolean
         get() = firstColumnId == "127" || raw.optString("set_type") == "6"
     val contents: JSONArray
-        get() = raw.optJSONObject("struct")?.optJSONArray("contents") ?: JSONArray()
+        get() {
+            val direct = raw.optJSONArray("contents")
+            if (direct != null && direct.length() > 0) return direct
+            val structs = raw.optJSONArray("structs")
+            if (structs != null && structs.length() > 0) {
+                val flattened = JSONArray()
+                for (index in 0 until structs.length()) {
+                    val contents = structs.optJSONObject(index)?.optJSONArray("contents") ?: continue
+                    for (item in 0 until contents.length()) {
+                        contents.optJSONObject(item)?.let { flattened.put(it) }
+                    }
+                }
+                if (flattened.length() > 0) return flattened
+            }
+            return raw.optJSONObject("struct")?.optJSONArray("contents") ?: JSONArray()
+        }
 }
 
 object EtsClient {
