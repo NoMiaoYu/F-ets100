@@ -1605,6 +1605,25 @@ def _split_frames(payload: bytes, helper: str, ffmpeg: str, source: Path) -> Lis
     return frames
 
 
+
+def test_target_ratio_does_not_round_to_full() -> None:
+    """98%/99% must not become full marks via the official 0.125 ceil."""
+    from fastets.core import score as score_mod
+
+    ratio_95 = score_mod.target_ise(0.95, 1.0)
+    ratio_98 = score_mod.target_ise(0.98, 6.0)
+    ratio_99 = score_mod.target_ise(0.99, 6.0)
+    full = score_mod.target_ise(1.0, 6.0)
+    for ratio, maximum in ((0.95, 1.0), (0.98, 6.0), (0.99, 6.0), (0.95, 0.5), (0.98, 2.0), (0.99, 4.0)):
+        ise = score_mod.target_ise(ratio, maximum)
+        booked = score_mod.rounded_125(maximum / 5.0 * ise)
+        check(f"target {ratio} / {maximum} stays below full", booked < maximum, f"ise={ise}, booked={booked}")
+    check("95% is not full on 1 point", score_mod.rounded_125(1.0 / 5.0 * ratio_95) < 1.0)
+    check("98% is not full on 6 points", score_mod.rounded_125(6.0 / 5.0 * ratio_98) < 6.0)
+    check("99% is not full on 6 points", score_mod.rounded_125(6.0 / 5.0 * ratio_99) < 6.0)
+    check("100% is exactly full", full == 5.0)
+
+
 def test_config() -> None:
     check("data dir", config.data_dir().exists(), str(config.data_dir()))
     settings = config.load_settings()
@@ -2308,6 +2327,7 @@ def main() -> int:
         test_official_categories,
         test_dialogue_xml_rubric,
         test_log_redaction,
+        test_target_ratio_does_not_round_to_full,
         test_config,
         test_live_api,
     ):

@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import asdict, dataclass, field
+from decimal import Decimal, ROUND_CEILING
 from typing import Any, Dict, List, Optional
 
 CLIENT_VERSION = "7.0.71.2569(2569)"
@@ -71,6 +72,44 @@ def clamp_ise(value: float) -> str:
     """Clamp an ISE score (0 - 5) and format it with two decimals."""
     number = max(0.0, min(float(value), ISE_FULL_SCORE))
     return f"{number:.2f}"
+
+
+def rounded_125(value: float) -> float:
+    """The official client's 0.125 score step: .125 * ceil(value / .125)."""
+    raw = Decimal(str(max(0.0, float(value))))
+    step = Decimal("0.125")
+    return float((raw / step).to_integral_value(rounding=ROUND_CEILING) * step)
+
+
+def target_ise(ratio: float, max_score: float) -> float:
+    """Pick the ISE target for a ratio without rounding the item to full.
+
+    The official client books ``real_score = max_score / 5 * total_score`` and
+    rounds it up to the next 0.125 step (``scoreFormatter_125``).  A plain
+    ``5 * 0.99 = 4.95`` therefore becomes 6/6 on a 6-point item.  Search down
+    in 0.01 ISE steps for the highest value whose official quantized score is
+    strictly below the item's full score.  A ratio of 1.0 intentionally keeps
+    the exact full score.
+    """
+    ratio = max(0.0, min(float(ratio or 0.0), 1.0))
+    if ratio >= 1.0:
+        return ISE_FULL_SCORE
+    try:
+        max_value = Decimal(str(float(max_score)))
+    except Exception:  # noqa: BLE001
+        max_value = Decimal("0")
+    if max_value <= 0:
+        return round(ISE_FULL_SCORE * ratio, 2)
+    target = Decimal(str(ISE_FULL_SCORE * ratio))
+    step = Decimal("0.125")
+    index = int((target * 100).to_integral_value(rounding="ROUND_FLOOR"))
+    for i in range(index, -1, -1):
+        ise = Decimal(i) / Decimal(100)
+        real = max_value / Decimal("5") * ise
+        booked = (real / step).to_integral_value(rounding=ROUND_CEILING) * step
+        if booked < max_value:
+            return float(ise)
+    return 0.0
 
 
 

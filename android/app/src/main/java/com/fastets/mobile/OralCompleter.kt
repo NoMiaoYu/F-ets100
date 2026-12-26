@@ -176,7 +176,7 @@ class OralCompleter(
     ): Double {
         val answer = question.correctAnswer.trim()
         if (answer.isEmpty()) throw EtsException("未解析到标准答案")
-        val ise = ScoreXml.ISE_FULL * ratio
+        val ise = ScoreXml.targetIse(ratio, perQuestionMax)
         val points = ise / ScoreXml.ISE_FULL * perQuestionMax
         if (dryRun) return points
         pauseReading(question.questionText.ifEmpty { answer })
@@ -211,7 +211,7 @@ class OralCompleter(
         try {
             synthesize(text, mp3, wpm)
             val duration = durationOf(mp3)
-            val ise = scoreMode(question, text, duration)
+            val ise = scoreMode(question, text, duration, segmentMax)
             val points = ise / ScoreXml.ISE_FULL * segmentMax
             if (dryRun) {
                 onEvent("演练：$label ${text.take(20)}${if (text.length > 20) "…" else ""} (${duration}ms)")
@@ -250,10 +250,15 @@ class OralCompleter(
         }
     }
 
-    private fun scoreMode(question: PaperQuestion, text: String, durationMs: Long): Double {
+    private fun scoreMode(
+        question: PaperQuestion,
+        text: String,
+        durationMs: Long,
+        maxScore: Double
+    ): Double {
         val mode = settings.optString("score_mode", "target")
         if (mode == "estimate") return estimateScore(text, durationMs, ScoreXml.ISE_FULL)
-        return ScoreXml.ISE_FULL * ratio
+        return ScoreXml.targetIse(ratio, maxScore)
     }
 
     private fun estimateScore(text: String, audioDurationMs: Long, maximum: Double): Double {

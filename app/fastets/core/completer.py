@@ -1346,7 +1346,8 @@ class Completer:
             )
 
     def _score_for(
-        self, question: paper_mod.Question, text: str, duration_ms: int
+        self, question: paper_mod.Question, text: str, duration_ms: int,
+        max_score: float,
     ) -> float:
         """The ISE score (0 - 5) of one recording.
 
@@ -1359,7 +1360,13 @@ class Completer:
         if mode == "estimate":
             return score_mod.estimate_score(text, duration_ms, score_mod.ISE_FULL_SCORE)
         ratio = float(self.settings.get("target_score_ratio", 1.0) or 1.0)
-        return max(0.0, min(score_mod.ISE_FULL_SCORE, score_mod.ISE_FULL_SCORE * ratio))
+        return max(
+            0.0,
+            min(
+                score_mod.ISE_FULL_SCORE,
+                score_mod.target_ise(ratio, max_score),
+            ),
+        )
 
     # -- submission ----------------------------------------------------------
 
@@ -1673,7 +1680,7 @@ class Completer:
         category = question.paper_category or score_mod.category_for(
             question.structure_type, question.group_name
         )
-        target_score = self._score_for(question, text, duration_ms)
+        target_score = self._score_for(question, text, duration_ms, segment_max)
         score_value = score_mod.clamp_ise(target_score)
         # The points the server books for this recording: the ISE score is a
         # share of the points of the question.
@@ -2016,7 +2023,9 @@ class Completer:
         # The score of a choice is on the ISE scale as well - the server books
         # it against the points of the question.
         ratio = float(self.settings.get("target_score_ratio", 1.0) or 1.0)
-        score_value = score_mod.clamp_ise(score_mod.ISE_FULL_SCORE * ratio)
+        score_value = score_mod.clamp_ise(
+            score_mod.target_ise(ratio, per_question_max)
+        )
 
         points = float(score_value) / score_mod.ISE_FULL_SCORE * per_question_max
         if dry_run:

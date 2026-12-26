@@ -1,9 +1,42 @@
 package com.fastets.mobile
 
+import java.math.BigDecimal
+import java.math.RoundingMode
 import java.util.Locale
 
 object ScoreXml {
     const val ISE_FULL = 5.0
+
+    /** The official client rounds a booked point score up to 0.125 steps. */
+    fun rounded125(value: Double): Double {
+        val step = BigDecimal("0.125")
+        val raw = BigDecimal.valueOf(maxOf(0.0, value))
+        return raw.divide(step, 0, RoundingMode.CEILING).multiply(step).toDouble()
+    }
+
+    /**
+     * The highest 0.01 ISE target whose official 0.125-rounded item score stays
+     * below the item's full score.  98%/99% must not become a full score just
+     * through the server's upward 0.125 quantization; 100% stays exactly full.
+     */
+    fun targetIse(ratio: Double, maxScore: Double): Double {
+        val clamped = ratio.coerceIn(0.0, 1.0)
+        if (clamped >= 1.0) return ISE_FULL
+        if (maxScore <= 0.0) return Math.round(ISE_FULL * clamped * 100.0) / 100.0
+        val step = BigDecimal("0.125")
+        val maximum = BigDecimal.valueOf(maxScore)
+        val five = BigDecimal("5")
+        val target = BigDecimal.valueOf(ISE_FULL * clamped)
+        var index = target.multiply(BigDecimal(100)).setScale(0, RoundingMode.FLOOR).toInt()
+        while (index >= 0) {
+            val ise = BigDecimal.valueOf(index.toLong()).divide(BigDecimal(100))
+            val actual = maximum.multiply(ise).divide(five, 8, RoundingMode.HALF_UP)
+            val booked = actual.divide(step, 0, RoundingMode.CEILING).multiply(step)
+            if (booked < maximum) return ise.toDouble()
+            index -= 1
+        }
+        return 0.0
+    }
 
     fun word(text: String, goal: Double): String =
         build(text, "simple_expression", goal)
