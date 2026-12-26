@@ -32,11 +32,11 @@ class LocalXTTSProvider(VoiceProvider):
         voices = config.voice_dir()
         preferred = "sample_zh.mp3" if voice_id == "zh" else "sample_en.mp3"
         candidate = voices / preferred
-        if candidate.exists():
+        if candidate.exists() and candidate.stat().st_size > 0:
             return candidate
         for name in ("sample_en.mp3", "sample_zh.mp3"):
             other = voices / name
-            if other.exists():
+            if other.exists() and other.stat().st_size > 0:
                 return other
         raise ProviderError("还没有导入声音样本，请先在「声音」页导入中文或英文样本")
 
@@ -109,6 +109,17 @@ class LocalXTTSProvider(VoiceProvider):
         )
 
     def health_check(self) -> Dict[str, Any]:
+        voices = config.voice_dir()
+        has_sample = any(
+            (voices / name).exists() and (voices / name).stat().st_size > 0
+            for name in ("sample_zh.mp3", "sample_en.mp3")
+        )
+        if not has_sample:
+            return {
+                "provider": self.name,
+                "ok": False,
+                "message": "还没有导入声音样本，请先在「声音」页导入中文或英文样本",
+            }
         info = xtts_manager.status()
         if not info["dependency"]["installed"]:
             return {

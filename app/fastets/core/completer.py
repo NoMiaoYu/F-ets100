@@ -104,6 +104,8 @@ class Completer:
         self._cancel_event = cancel_event
         self.pacer: Pacer = pacer_from_settings(self.settings, stop_event=cancel_event)
         self._provider: Optional[VoiceProvider] = None
+        self._fallback: Optional[VoiceProvider] = None
+        self._tts_ready = False
         self._audio = audio_mod.AudioTools(
             ffmpeg_path=str(self.settings.get("ffmpeg_path") or ""), logger=logger
         )
@@ -259,6 +261,17 @@ class Completer:
         """
         if dry_run is None:
             dry_run = bool(self.settings.get("dry_run", True))
+        raw = homework.get("raw") or {}
+        is_word = (
+            str(raw.get("first_column_id")) == "127"
+            or str(raw.get("set_type")) == "6"
+        )
+        paper = None
+        if not is_word:
+            self._prepare_tts()
+            paper = self.load_paper(homework)
+            if not paper.questions:
+                raise EtsApiError("该作业没有解析出任何题目")
         reset_route = str(self.settings.get("redo_reset_route") or "").strip()
         if reset_route and not dry_run:
             self._info("重做：先调用重置路由 %s", reset_route)
@@ -301,7 +314,9 @@ class Completer:
             except Exception as exc:  # noqa: BLE001 - the run continues anyway
                 self._info("清除服务端原有分数失败（继续提交）: %s", exc)
 
-        report = self.complete_homework(homework, dry_run=dry_run)
+        report = self.complete_homework(
+            homework, paper=paper, dry_run=dry_run
+        )
         report["mode"] = "redo"
         return report
 
@@ -319,16 +334,33 @@ class Completer:
             homework.get("base_url") or config.ETS_CDN_BASE_URL
         )
         contents = homework.get("contents") or []
-        structs = (homework.get("raw") or {}).get("structs") or []
-        if not contents and structs:
+        set_id = str(homework.get("set_id") or raw.get("set_id") or "")
+        homework_id = str(homework.get("id") or "")
+        # The marking service is looked up by resource_id.  It is a property of
+        # the assignment (the homework list carries it), not of the question, so
+        # it has to be handed down to every question of this assignment.
+        resource_id = str(
+            homework.get("resource_id")
+            or raw.get("resource_id")
+            or ""
+        )
+        if not resource_id:
+            resource_id = self._lookup_resource_id(homework_id, token=None)
+
+        structs = raw.get("structs") or []
+        if not structs and isinstance(raw.get("struct"), dict):
+            raw_struct = raw.get("struct") or {}
+            if raw_struct.get("template") and raw_struct.get("contents"):
+                structs = [raw_struct]
+        if structs:
             sections = self._load_structs(
                 homework, base_url, homework_id, set_id, resource_id
             )
-            if not sections:
+            if sections:
+                return LoadedPaper(homework, sections)
+            if not contents:
                 raise EtsApiError(f"作业「{homework.get('name')}」没有解析出题目")
-            return LoadedPaper(homework, sections)
         if not contents:
-            raw = homework.get("raw") or {}
             if (
                 str(raw.get("set_type")) == "6"
                 or str(raw.get("first_column_name")) == "同步词汇"
@@ -344,19 +376,6 @@ class Completer:
 
         sections: List[paper_mod.Section] = []
         offsets: Dict[str, int] = {}
-        set_id = str(homework.get("set_id") or "")
-        homework_id = str(homework.get("id") or "")
-        # The marking service is looked up by resource_id.  It is a property of
-        # the assignment (the homework list carries it), not of the question, so
-        # it has to be handed down to every question of this assignment.
-        resource_id = str(
-            homework.get("resource_id")
-            or (homework.get("raw") or {}).get("resource_id")
-            or ""
-        )
-        if not resource_id:
-            resource_id = self._lookup_resource_id(homework_id, token=None)
-
         for index, content in enumerate(contents):
             self._check_cancel()
             group_name = str(content.get("group_name") or "")
@@ -458,7 +477,10 @@ class Completer:
             return target
 
         def make_section(
-            payload_path: Any, pack: Dict[str, Any], group_name: str
+            payload_path: Any,
+            pack: Dict[str, Any],
+            group_name: str,
+            context_base: Dict[str, Any],
         ) -> Optional[paper_mod.Section]:
             payload = zipcrypto.read_content_json(payload_path)
             url = str(pack.get("url") or "")
@@ -521,9 +543,12 @@ class Completer:
                             continue
                         target = unpack(url)
                         section = make_section(
-                            target, pack, type_name or str(pack.get("group_name") or "")
+                            target,
+                            pack,
+                            type_name or str(pack.get("group_name") or ""),
+                            context_base,
                         )
-                        if section is None:
+                        if section is None or not section.questions:
                             continue
                         score = float(exam.get("exam_score") or 0) or type_score
                         official = exam.get("question_list") or []
@@ -552,6 +577,7 @@ class Completer:
                         target,
                         pack,
                         str(pack.get("group_name") or struct.get("set_name") or ""),
+                        context_base,
                     )
                     if section is None or not section.questions:
                         continue
@@ -1191,6 +1217,80 @@ class Completer:
             self._fallback = None
         return self._fallback
 
+    @staticmethod
+    def _tts_health(provider: VoiceProvider) -> tuple[bool, str]:
+        checker = getattr(provider, "health_check", None)
+        if not callable(checker):
+            return True, ""
+        try:
+            info = checker() or {}
+        except Exception as exc:  # noqa: BLE001 - reported before a run
+            return False, str(exc)
+        if info.get("ok"):
+            return True, str(info.get("message") or "")
+        return False, str(info.get("message") or f"{provider.name} 当前不可用")
+
+    def _edge_provider(self) -> Optional[VoiceProvider]:
+        try:
+            settings = dict(self.settings)
+            settings["tts_provider"] = "edge"
+            settings["tts_fallback"] = "none"
+            provider = build_provider(settings, logger=self._log)
+        except Exception as exc:  # noqa: BLE001 - optional emergency fallback
+            self._info("Edge 语音不可用: %s", exc)
+            return None
+        ok, _ = self._tts_health(provider)
+        return provider if ok else None
+
+    def _prepare_tts(self) -> None:
+        """Fail before any score-clearing or upload when speech cannot work.
+
+        A broken local XTTS setup used to fail every question one by one,
+        after a redo had already cleared the score.  Validate the provider up
+        front, use an explicitly configured fallback, and for local XTTS try
+        Edge as a temporary fallback without changing the saved settings.
+        """
+        if self._tts_ready:
+            return
+        audio_mode = str(
+            self.settings.get("submit_audio_mode", "tts") or "tts"
+        ).lower()
+        if audio_mode in ("noise", "silent"):
+            self._tts_ready = True
+            return
+        primary = self.provider
+        ok, reason = self._tts_health(primary)
+        if ok:
+            self._tts_ready = True
+            return
+        fallback = self._fallback_provider()
+        if fallback is None and primary.name == "local_xtts":
+            fallback = self._edge_provider()
+        if fallback is None:
+            raise ProviderError(
+                f"语音服务不可用：{reason}。请到「声音」页导入样本/安装模型，"
+                "或切换到 Edge TTS 后重试"
+            )
+        fallback_ok, fallback_reason = self._tts_health(fallback)
+        if not fallback_ok:
+            raise ProviderError(
+                f"语音服务不可用：{reason}；备用语音也不可用：{fallback_reason}"
+            )
+        original = primary.name
+        self._provider = fallback
+        self._fallback = None
+        self._tts_ready = True
+        self._info(
+            "语音服务 %s 不可用：%s；本次改用 %s（不修改设置）",
+            original,
+            reason,
+            fallback.name,
+        )
+        self._emit(
+            "warn",
+            f"{original} 暂不可用，本次自动改用 {fallback.name}：{reason}",
+        )
+
     def _synthesize(
         self, text: str, label: str, question: paper_mod.Question
     ) -> Any:
@@ -1226,6 +1326,8 @@ class Completer:
             )
         except Exception as exc:  # noqa: BLE001 - the fallback may still work
             fallback = self._fallback_provider()
+            if fallback is None and self.provider.name == "local_xtts":
+                fallback = self._edge_provider()
             if fallback is None:
                 raise
             self._info(
@@ -1276,6 +1378,7 @@ class Completer:
             or str(raw.get("set_type")) == "6"
         ):
             return self.complete_word_homework(homework, dry_run=dry_run)
+        self._prepare_tts()
         token = self.session.token or self.session.ensure_fresh_token()
         paper = paper or self.load_paper(homework)
 

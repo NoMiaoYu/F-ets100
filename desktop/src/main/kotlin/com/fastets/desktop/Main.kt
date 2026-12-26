@@ -391,13 +391,45 @@ private fun App(onExit: () -> Unit) {
                         },
                         onInject = {
                             scope.launch {
+                                if (busy.isNotEmpty()) return@launch
+                                busy = "inject"
+                                val next = papers.toMutableMap()
+                                var shown = 0
+                                val failures = mutableListOf<String>()
                                 for (item in homeworks.filter { selected.contains(it.id) }) {
-                                    val paper = papers[item.id] ?: continue
+                                    var paper = next[item.id]
+                                    if (paper == null) {
+                                        val loaded = api.call("load_paper", item.item)
+                                        if (loaded.optBoolean("ok")) {
+                                            paper = loaded.optJSONObject("paper")
+                                            if (paper != null) {
+                                                next[item.id] = paper
+                                                log("已解析：${item.name}")
+                                            }
+                                        } else {
+                                            val message = loaded.optString("message").ifEmpty { "解析失败" }
+                                            log("显示失败：${item.name}：$message")
+                                            failures.add("${item.name}：$message")
+                                            continue
+                                        }
+                                    }
+                                    if (paper == null) continue
                                     val result = api.call("inject_answers", paper, item.name)
-                                    log(
-                                        if (result.optBoolean("ok")) "已显示答案：${item.name}"
-                                        else "显示失败：${result.optString("message")}"
-                                    )
+                                    if (result.optBoolean("ok")) {
+                                        shown += 1
+                                        log("已注入答案到 E听说：${item.name}")
+                                    } else {
+                                        val message = result.optString("message").ifEmpty { "未检测到答题页面" }
+                                        log("显示失败：${item.name}：$message")
+                                        failures.add("${item.name}：$message")
+                                    }
+                                }
+                                papers = next
+                                busy = ""
+                                toast = when {
+                                    failures.isNotEmpty() -> failures.first()
+                                    shown > 0 -> "已注入 $shown 个作业的答案"
+                                    else -> "请先勾选作业"
                                 }
                             }
                         },
@@ -826,7 +858,7 @@ private fun HomeworkScreen(
             AppCard {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     AppButton("解析选中作业", onParse, primary = false, enabled = selected.isNotEmpty() && busy.isEmpty())
-                    AppButton("显示到 E听说", onInject, primary = false, enabled = selected.isNotEmpty())
+                    AppButton("显示到 E听说", onInject, primary = false, enabled = selected.isNotEmpty() && busy.isEmpty() && !running)
                     AppButton(
                         if (dryRun) "开始演练" else "完成作业",
                         { onStart(dryRun) },

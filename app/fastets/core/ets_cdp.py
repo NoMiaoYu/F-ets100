@@ -328,6 +328,335 @@ async def _evaluate_async(expression: str, port: int, timeout: float) -> Any:
     raise EtsCdpError(f"读取 E听说 页面失败：{last_error}")
 
 
+async def _install_frame_bridge_async(
+    source: str, payload_json: str, port: int, timeout: float
+) -> Dict[str, Any]:
+    """Install a bridge in every child frame and push the answer payload.
+
+    The official question page is rendered inside a sandboxed iframe
+    (``allow-scripts`` only), so the top page cannot reach its DOM through
+    ``contentDocument``.  CDP isolated worlds can, and the
+    addScriptToEvaluateOnNewDocument registration keeps the bridge alive when
+    the user switches question groups and the iframe is recreated.
+    """
+    import aiohttp
+
+    targets = _fetch_targets(port)
+    page = _pick_target(targets)
+    if page is None:
+        raise EtsCdpError("E听说已启动，但还没有打开答题页面，请先进入首页")
+    ws_url = str(page["webSocketDebuggerUrl"])
+    origin = f"http://127.0.0.1:{int(port)}"
+
+    async def run(headers: Optional[Dict[str, str]]) -> Dict[str, Any]:
+        client_timeout = aiohttp.ClientTimeout(total=timeout)
+        kwargs: Dict[str, Any] = {}
+        if headers:
+            kwargs["headers"] = headers
+        async with aiohttp.ClientSession(timeout=client_timeout) as session:
+            async with session.ws_connect(ws_url, **kwargs) as ws:
+                next_id = 0
+
+                async def send(method: str, params: Dict[str, Any]) -> Dict[str, Any]:
+                    nonlocal next_id
+                    next_id += 1
+                    await ws.send_json({"id": next_id, "method": method, "params": params})
+                    while True:
+                        message = await ws.receive()
+                        if message.type == aiohttp.WSMsgType.TEXT:
+                            reply = json.loads(message.data)
+                            if reply.get("id") != next_id:
+                                continue
+                            if "error" in reply:
+                                error = reply.get("error") or {}
+                                raise EtsCdpError(str(error.get("message") or error))
+                            return reply.get("result") or {}
+                        if message.type in (
+                            aiohttp.WSMsgType.CLOSED,
+                            aiohttp.WSMsgType.ERROR,
+                        ):
+                            raise EtsCdpError("E听说调试通道已断开，请重试")
+
+                # 1. every future iframe document gets the bridge before its scripts run
+                try:
+                    await send("Page.addScriptToEvaluateOnNewDocument", {"source": source})
+                except EtsCdpError:
+                    # Older CEF builds may not expose the Page domain here.
+                    pass
+
+                # 2. install into frames that already exist
+                result: Dict[str, Any] = {"frames": 0, "installed": 0, "urls": []}
+                try:
+                    tree = (await send("Page.getFrameTree", {})).get("frameTree") or {}
+                except EtsCdpError:
+                    tree = {}
+                frames: List[Dict[str, Any]] = []
+
+                def collect(node: Dict[str, Any], root: bool) -> None:
+                    if not root:
+                        frame = node.get("frame") or {}
+                        if frame.get("id"):
+                            frames.append(frame)
+                    for child in node.get("childFrames") or []:
+                        if isinstance(child, dict):
+                            collect(child, False)
+
+                if tree:
+                    collect(tree, True)
+                result["frames"] = len(frames)
+                result["urls"] = [str(frame.get("url") or "") for frame in frames]
+                for index, frame in enumerate(frames):
+                    try:
+                        world = await send(
+                            "Page.createIsolatedWorld",
+                            {
+                                "frameId": frame.get("id"),
+                                "worldName": f"fastets-answer-{index}",
+                            },
+                        )
+                        context_id = int(world.get("executionContextId") or 0)
+                        if not context_id:
+                            continue
+                        expression = (
+                            source
+                            + "\n;(function(){try{window.__fastetsApplyPayload&&window.__fastetsApplyPayload("
+                            + payload_json
+                            + ");}catch(e){}})();"
+                        )
+                        await send(
+                            "Runtime.evaluate",
+                            {
+                                "expression": expression,
+                                "contextId": context_id,
+                                "returnByValue": True,
+                            },
+                        )
+                        result["installed"] = int(result["installed"]) + 1
+                    except Exception:  # noqa: BLE001 - one frame must not block the rest
+                        continue
+                return result
+
+    last_error: Optional[BaseException] = None
+    for candidate_headers in ({"Origin": origin}, None):
+        try:
+            return await asyncio.wait_for(
+                run(candidate_headers), timeout=max(float(timeout), 2.0)
+            )
+        except aiohttp.WSServerHandshakeError as exc:
+            last_error = exc
+            continue
+        except (aiohttp.ClientError, asyncio.TimeoutError, OSError) as exc:
+            last_error = exc
+            break
+    raise EtsCdpError(f"连接 E听说 页面失败：{last_error}")
+
+
+def install_frame_bridge(
+    source: str,
+    payload: Dict[str, Any],
+    port: int = DEFAULT_DEBUG_PORT,
+    timeout: float = 15.0,
+) -> Dict[str, Any]:
+    """Install the iframe answer bridge and push ``payload`` to existing frames."""
+    payload_json = json.dumps(payload, ensure_ascii=True)
+    payload_json = payload_json.replace("\u2028", "\\u2028").replace("\u2029", "\\u2029")
+    return _run_sync(_install_frame_bridge_async(source, payload_json, port, timeout))
+
+
+async def _apply_injection_tick_async(
+    bridge_source: str,
+    top_source: str,
+    payload: Dict[str, Any],
+    context_cache: Dict[str, int],
+    port: int,
+    timeout: float,
+) -> Dict[str, Any]:
+    """One watcher tick: refresh the top page and every question iframe.
+
+    CEF in the official client does not reliably run
+    ``Page.addScriptToEvaluateOnNewDocument`` for newly created iframes, so a
+    background watcher re-attaches to recreated iframes by frame id+loader id.
+    The cached isolated-world context is reused until that document changes.
+    """
+    import aiohttp
+
+    targets = _fetch_targets(port)
+    page = _pick_target(targets)
+    if page is None:
+        raise EtsCdpError("E听说已启动，但还没有打开答题页面")
+    ws_url = str(page["webSocketDebuggerUrl"])
+    origin = f"http://127.0.0.1:{int(port)}"
+
+    async def run(headers: Optional[Dict[str, str]]) -> Dict[str, Any]:
+        client_timeout = aiohttp.ClientTimeout(total=max(float(timeout), 2.0))
+        kwargs: Dict[str, Any] = {}
+        if headers:
+            kwargs["headers"] = headers
+        async with aiohttp.ClientSession(timeout=client_timeout) as session:
+            async with session.ws_connect(ws_url, **kwargs) as ws:
+                next_id = 0
+
+                async def send(method: str, params: Dict[str, Any]) -> Dict[str, Any]:
+                    nonlocal next_id
+                    next_id += 1
+                    await ws.send_json({"id": next_id, "method": method, "params": params})
+                    while True:
+                        message = await ws.receive()
+                        if message.type == aiohttp.WSMsgType.TEXT:
+                            reply = json.loads(message.data)
+                            if reply.get("id") != next_id:
+                                continue
+                            if "error" in reply:
+                                error = reply.get("error") or {}
+                                raise EtsCdpError(str(error.get("message") or error))
+                            return reply.get("result") or {}
+                        if message.type in (
+                            aiohttp.WSMsgType.CLOSED,
+                            aiohttp.WSMsgType.ERROR,
+                        ):
+                            raise EtsCdpError("E听说调试通道已断开")
+
+                top_info: Dict[str, Any] = {}
+                try:
+                    evaluated = await send(
+                        "Runtime.evaluate",
+                        {
+                            "expression": top_source,
+                            "returnByValue": True,
+                            "awaitPromise": False,
+                        },
+                    )
+                    if not evaluated.get("exceptionDetails"):
+                        remote = evaluated.get("result") or {}
+                        value = remote.get("value")
+                        if isinstance(value, str) and value.strip():
+                            try:
+                                parsed = json.loads(value)
+                                if isinstance(parsed, dict):
+                                    top_info = parsed
+                            except ValueError:
+                                top_info = {}
+                        elif isinstance(value, dict):
+                            top_info = value
+                except EtsCdpError:
+                    pass
+
+                active = -1
+                try:
+                    active = int(top_info.get("activeIndex", -1))
+                except (TypeError, ValueError):
+                    active = -1
+                full_payload = dict(payload or {})
+                if active >= 0:
+                    full_payload["activeIndex"] = active
+                payload_json = json.dumps(full_payload, ensure_ascii=True)
+                payload_json = payload_json.replace("\u2028", "\\u2028").replace(
+                    "\u2029", "\\u2029"
+                )
+                apply_expr = (
+                    "window.__fastetsApplyPayload && window.__fastetsApplyPayload("
+                    + payload_json
+                    + ");"
+                )
+
+                frames: List[Dict[str, Any]] = []
+                try:
+                    tree = (await send("Page.getFrameTree", {})).get("frameTree") or {}
+                except EtsCdpError:
+                    tree = {}
+
+                def collect(node: Dict[str, Any], root: bool) -> None:
+                    if not root:
+                        frame = node.get("frame") or {}
+                        if frame.get("id"):
+                            frames.append(frame)
+                    for child in node.get("childFrames") or []:
+                        if isinstance(child, dict):
+                            collect(child, False)
+
+                if tree:
+                    collect(tree, True)
+
+                installed = 0
+                active_keys = set()
+                for frame in frames:
+                    frame_id = str(frame.get("id") or "")
+                    loader_id = str(frame.get("loaderId") or "")
+                    key = f"{frame_id}:{loader_id}"
+                    active_keys.add(key)
+                    # Always recreate the isolated world for this frame.  CEF keeps
+                    # returning the old execution context id after a document swap
+                    # inside the same iframe, so reusing a cached context would skip
+                    # the newly rendered question page.
+                    try:
+                        world = await send(
+                            "Page.createIsolatedWorld",
+                            {
+                                "frameId": frame_id,
+                                "worldName": "fastets-answer",
+                            },
+                        )
+                        context_id = int(world.get("executionContextId") or 0)
+                        if not context_id:
+                            continue
+                        evaluated = await send(
+                            "Runtime.evaluate",
+                            {
+                                "expression": bridge_source + "\n;" + apply_expr,
+                                "contextId": context_id,
+                                "returnByValue": True,
+                            },
+                        )
+                        if evaluated.get("exceptionDetails"):
+                            continue
+                        context_cache[key] = context_id
+                        installed += 1
+                    except Exception:  # noqa: BLE001 - one frame must not block others
+                        continue
+
+                for key in list(context_cache):
+                    if key not in active_keys:
+                        context_cache.pop(key, None)
+
+                return {
+                    "frames": len(frames),
+                    "installed": installed,
+                    "activeIndex": active,
+                    "route": str(top_info.get("route") or ""),
+                    "key": str(top_info.get("key") or ""),
+                }
+
+    last_error: Optional[BaseException] = None
+    for candidate_headers in ({"Origin": origin}, None):
+        try:
+            return await asyncio.wait_for(
+                run(candidate_headers), timeout=max(float(timeout), 2.0)
+            )
+        except aiohttp.WSServerHandshakeError as exc:
+            last_error = exc
+            continue
+        except (aiohttp.ClientError, asyncio.TimeoutError, OSError, EtsCdpError) as exc:
+            last_error = exc
+            break
+    raise EtsCdpError(f"连接 E听说 页面失败：{last_error}")
+
+
+def apply_injection_tick(
+    bridge_source: str,
+    top_source: str,
+    payload: Dict[str, Any],
+    context_cache: Dict[str, int],
+    port: int = DEFAULT_DEBUG_PORT,
+    timeout: float = 4.0,
+) -> Dict[str, Any]:
+    """Apply one persistent answer-injection tick."""
+    return _run_sync(
+        _apply_injection_tick_async(
+            bridge_source, top_source, payload, context_cache, port, timeout
+        )
+    )
+
+
 def _run_sync(coro: Any) -> Any:
     try:
         asyncio.get_running_loop()

@@ -135,244 +135,260 @@ def _answer_overlay_payload(paper: Dict[str, Any], title: str = "") -> Dict[str,
     }
 
 
+_FRAME_BRIDGE_JS = r"""
+(function () {
+  if (window.__fastetsFrameBridgeInstalled) { return; }
+  window.__fastetsFrameBridgeInstalled = true;
+  var ANSWER_ID = 'fastets-inline-answer';
+  function norm(value) {
+    return String(value || '').replace(/\s+/g, ' ').trim().toLowerCase();
+  }
+  function tokens(value) {
+    return norm(value).replace(/[^\w\u4e00-\u9fff]+/g, ' ').split(' ').filter(function (t) {
+      return t.length >= 2;
+    });
+  }
+  function looksLikeQuestionPage() {
+    return !!(document.getElementById('setApp') || document.querySelector('.container'));
+  }
+  function scoreText(needle, hay) {
+    var n = norm(needle);
+    if (!n) { return 0; }
+    if (hay.indexOf(n) !== -1) { return 1; }
+    var parts = tokens(needle);
+    if (parts.length) {
+      var hit = 0;
+      for (var i = 0; i < parts.length; i++) {
+        if (hay.indexOf(parts[i]) !== -1) { hit++; }
+      }
+      return hit / parts.length;
+    }
+    return 0;
+  }
+  function scoreSection(section, pageText) {
+    var score = 0, total = 0;
+    (section.questions || []).forEach(function (q) {
+      var prompt = q.prompt || '';
+      if (prompt) {
+        total += 1;
+        score += scoreText(prompt, pageText);
+      }
+    });
+    return total ? score / total : 0;
+  }
+  function chooseSections(data) {
+    var sections = (data && data.sections) || [];
+    if (!sections.length) { return []; }
+    var pageText = norm(document.body ? document.body.innerText : '');
+    var best = null, bestScore = 0;
+    sections.forEach(function (section) {
+      var avg = scoreSection(section, pageText);
+      if (avg > bestScore) { bestScore = avg; best = section; }
+    });
+    if (best && bestScore >= 0.35) { return [best]; }
+    // Only fall back to the title/active label when the rendered text
+    // itself does not identify a section.  Blindly trusting activeIndex used
+    // to stamp the first group's answer onto every iframe.
+    var active = norm((data && data.active) || '');
+    if (active) {
+      for (var i = 0; i < sections.length; i++) {
+        var group = norm(sections[i].group || '');
+        if (group && active.indexOf(group) !== -1) { return [sections[i]]; }
+      }
+    }
+    if (best && bestScore >= 0.15) { return [best]; }
+    return [];
+  }
+  function answerLines(section) {
+    var lines = [];
+    var questions = section.questions || [];
+    questions.forEach(function (q) {
+      var texts = (q.texts || []).filter(function (t) { return String(t || '').trim(); });
+      if (!texts.length) { return; }
+      var label = q.label || '答案';
+      var multi = questions.length > 1;
+      var text = texts.map(function (t, i) {
+        return texts.length > 1 ? (i + 1) + '. ' + t : t;
+      }).join('\n');
+      var prefix = (multi && q.order ? '第' + q.order + '题 · ' : '') + '【已注入】【' + label + '】: ';
+      lines.push(prefix + text);
+    });
+    return lines;
+  }
+  function render(data) {
+    if (!data || !looksLikeQuestionPage()) { return; }
+    var host = document.querySelector('.container') || document.getElementById('setApp') || document.body;
+    if (!host) { return; }
+    var sections = chooseSections(data);
+    var textParts = [];
+    sections.forEach(function (section) {
+      answerLines(section).forEach(function (line) { textParts.push(line); });
+    });
+    if (!textParts.length) {
+      var stale = document.getElementById(ANSWER_ID);
+      if (stale && stale.parentNode) { stale.parentNode.removeChild(stale); }
+      return;
+    }
+    var desired = textParts.join('\n');
+    var existing = document.getElementById(ANSWER_ID);
+    if (existing) {
+      if (existing.textContent === desired && existing.parentNode === host) { return; }
+      if (existing.parentNode) { existing.parentNode.removeChild(existing); }
+    }
+    var box = document.createElement('div');
+    box.id = ANSWER_ID;
+    box.setAttribute('data-fastets-injected', '1');
+    box.style.cssText = [
+      'display:block',
+      'box-sizing:border-box',
+      'margin:0 0 12px 0',
+      'padding:8px 12px',
+      'border-left:4px solid #e51c23',
+      'background:#fff6f6',
+      'color:#e51c23',
+      'font-family:inherit',
+      'font-size:16px',
+      'font-weight:700',
+      'line-height:1.65',
+      'white-space:pre-wrap',
+      'word-break:break-word',
+      'border-radius:4px',
+      'position:relative',
+      'z-index:20'
+    ].join(';');
+    box.textContent = desired;
+    if (host.firstChild) { host.insertBefore(box, host.firstChild); } else { host.appendChild(box); }
+  }
+  function applyPayload(data) {
+    window.__fastetsAnswerPayload = data || {};
+    render(window.__fastetsAnswerPayload);
+  }
+  window.__fastetsApplyPayload = applyPayload;
+  function askParent() {
+    try {
+      if (window.parent && window.parent !== window) {
+        window.parent.postMessage({ type: 'fastetsAnswerRequest' }, '*');
+      }
+    } catch (err) {}
+  }
+  window.addEventListener('message', function (event) {
+    var msg = event && event.data;
+    if (!msg || typeof msg !== 'object') { return; }
+    if (msg.type === 'fastetsAnswerInject' && msg.payload) { applyPayload(msg.payload); }
+  });
+  function afterReady() {
+    askParent();
+    setTimeout(function () { render(window.__fastetsAnswerPayload); }, 300);
+  }
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', afterReady);
+  } else {
+    afterReady();
+  }
+  window.addEventListener('load', afterReady);
+  setInterval(function () {
+    if (window.__fastetsAnswerPayload) { render(window.__fastetsAnswerPayload); }
+  }, 700);
+  setTimeout(askParent, 120);
+})();
+"""
+
+
 def _answer_overlay_js(payload: Dict[str, Any]) -> str:
     data = json.dumps(payload, ensure_ascii=True).replace("\u2028", "\\u2028").replace("\u2029", "\\u2029")
     template = r"""
 (function () {
   const data = __DATA__;
-  const HOST_ID = 'fastets-answer-overlay';
-  const old = document.getElementById(HOST_ID);
+  window.__fastetsAnswerPayload = data;
+  const old = document.getElementById('fastets-answer-overlay');
   if (old) { old.remove(); }
-
-  const host = document.createElement('div');
-  host.id = HOST_ID;
-  host.style.cssText = [
-    'position:fixed', 'top:72px', 'right:18px',
-    'width:min(390px, calc(100vw - 36px))', 'max-height:72vh',
-    'z-index:2147483647', 'font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei",sans-serif',
-    'color:#e8eefc'
-  ].join(';');
-  const root = host.attachShadow ? host.attachShadow({mode: 'open'}) : host;
-  const css = document.createElement('style');
-  css.textContent = `
-    :host { all: initial; }
-    * { box-sizing: border-box; }
-    .panel { display:flex; flex-direction:column; max-height:72vh; overflow:hidden;
-      background:rgba(16,23,38,.96); border:1px solid rgba(110,150,245,.38);
-      border-radius:14px; box-shadow:0 20px 55px rgba(0,0,0,.52); }
-    .head { display:flex; align-items:center; gap:7px; padding:9px 11px;
-      background:linear-gradient(135deg, rgba(48,92,200,.85), rgba(25,48,100,.9));
-      cursor:move; user-select:none; touch-action:none; }
-    .title { flex:1; min-width:0; font-size:13px; font-weight:700; overflow:hidden;
-      text-overflow:ellipsis; white-space:nowrap; }
-    .badge { font-size:10.5px; padding:2px 7px; border-radius:999px;
-      background:rgba(135,240,176,.16); color:#8ff0b0; border:1px solid rgba(135,240,176,.32); }
-    button { font:inherit; font-size:11.5px; color:#dbe7ff; cursor:pointer;
-      background:rgba(255,255,255,.10); border:1px solid rgba(255,255,255,.18);
-      border-radius:7px; padding:3px 7px; white-space:nowrap; }
-    button:hover { background:rgba(255,255,255,.20); }
-    .status { display:none; padding:5px 11px; font-size:11.5px; color:#ffd48a;
-      background:rgba(255,190,80,.10); border-bottom:1px solid rgba(255,190,80,.18); }
-    .body { overflow:auto; padding:7px 10px 11px; }
-    details { border-top:1px solid rgba(140,170,230,.16); padding:5px 0; }
-    details:first-child { border-top:0; }
-    summary { cursor:pointer; color:#cdddff; font-size:12px; font-weight:650;
-      padding:3px 0; user-select:none; }
-    summary:hover { color:#fff; }
-    .q { padding:7px 0 8px 8px; border-left:2px solid rgba(110,150,245,.30); margin:5px 0 0 2px; }
-    .qhead { font-size:10.5px; color:#93a7c8; margin-bottom:3px; }
-    .qt { font-size:11.5px; color:#c2d0e6; line-height:1.5; margin:2px 0 5px;
-      white-space:pre-wrap; word-break:break-word; }
-    .a { font-size:13px; color:#8ff0b0; line-height:1.58; margin:2px 0;
-      white-space:pre-wrap; word-break:break-word; }
-    .alt { margin-top:5px; }
-    .alt summary { font-size:10.5px; color:#93a7c8; }
-    .alt p { font-size:11.5px; color:#bdcce2; line-height:1.5; margin:3px 0;
-      white-space:pre-wrap; word-break:break-word; }
-    .row { display:flex; align-items:center; gap:6px; margin-top:5px; }
-    .foot { padding:7px 11px; border-top:1px solid rgba(140,170,230,.16);
-      font-size:10.5px; color:#8798b5; }
-  `;
-  root.appendChild(css);
-
-  const panel = document.createElement('div');
-  panel.className = 'panel';
-  const head = document.createElement('div');
-  head.className = 'head';
-  const title = document.createElement('div');
-  title.className = 'title';
-  title.textContent = data.title;
-  const badge = document.createElement('span');
-  badge.className = 'badge';
-  badge.textContent = data.total + ' 题';
-  head.appendChild(title);
-  head.appendChild(badge);
-  panel.appendChild(head);
-
-  const status = document.createElement('div');
-  status.className = 'status';
-  panel.appendChild(status);
-  let statusTimer = null;
-  function say(text) {
-    status.textContent = text;
-    status.style.display = 'block';
-    if (statusTimer) { clearTimeout(statusTimer); }
-    statusTimer = setTimeout(function () { status.style.display = 'none'; }, 3600);
-  }
-
-  function button(label, onClick) {
-    const item = document.createElement('button');
-    item.type = 'button';
-    item.textContent = label;
-    item.addEventListener('click', function (event) {
-      event.stopPropagation();
-      onClick();
-    });
-    return item;
-  }
-
-  function fastForward() {
-    const medias = Array.from(document.querySelectorAll('audio,video'));
-    const active = medias.find(function (m) { return !m.paused; })
-      || medias.find(function (m) { return m.currentTime > 0; })
-      || medias[0];
-    if (!active) { return '没有找到可快进的音频，请用客户端自己的进度条'; }
-    try {
-      if (Number.isFinite(active.duration) && active.duration > 0) {
-        active.currentTime = Math.max(0, active.duration - 0.2);
-      } else {
-        active.currentTime = (active.currentTime || 0) + 15;
-      }
-      const playing = active.play();
-      if (playing && playing.catch) { playing.catch(function () {}); }
-      return '已快进当前音频';
-    } catch (err) {
-      return '快进失败：' + err;
+  function activeLesson() {
+    const nodes = document.querySelectorAll('.exam-aside .question-list__item.is-active');
+    for (let i = 0; i < nodes.length; i++) {
+      const text = (nodes[i].innerText || '').replace(/\s+/g, ' ').trim();
+      if (text && text.length <= 40) { return text; }
     }
+    return '';
   }
-
-  function trySkip() {
-    const words = ['跳过', 'skip', 'Skip', '下一步', '下一题', '继续'];
-    const nodes = Array.from(document.querySelectorAll('button,[role="button"]'));
-    const target = nodes.find(function (el) {
-      if (el.disabled || el.offsetParent === null) { return false; }
-      const text = (el.textContent || '').replace(/\s+/g, ' ').trim();
-      if (!text || text.length > 16) { return false; }
-      return words.some(function (word) {
-        return text === word || (text.indexOf(word) >= 0 && text.length <= 10);
-      });
-    });
-    if (!target) { return '没有找到“跳过/下一步”按钮'; }
-    target.click();
-    return '已点击：' + (target.textContent || '').trim();
+  function activeIndex() {
+    const items = document.querySelectorAll('.exam-aside .question-list__item');
+    for (let i = 0; i < items.length; i++) {
+      if (items[i].classList.contains('is-active')) { return i; }
+    }
+    return -1;
   }
-
-  head.appendChild(button('快进', function () { say(fastForward()); }));
-  head.appendChild(button('尝试跳过', function () { say(trySkip()); }));
-  const collapse = button('收起', function () {
-    const hidden = body.style.display === 'none';
-    body.style.display = hidden ? 'block' : 'none';
-    foot.style.display = hidden ? 'block' : 'none';
-    collapse.textContent = hidden ? '收起' : '展开';
-  });
-  head.appendChild(collapse);
-  head.appendChild(button('×', function () { host.remove(); }));
-
-  const body = document.createElement('div');
-  body.className = 'body';
-  data.sections.forEach(function (section, index) {
-    const details = document.createElement('details');
-    if (index === 0) { details.open = true; }
-    const summary = document.createElement('summary');
-    summary.textContent = (section.group || '未命名大题') + ' · ' + (section.type || '') + ' · ' + section.questions.length + ' 题';
-    details.appendChild(summary);
-    section.questions.forEach(function (question) {
-      const box = document.createElement('div');
-      box.className = 'q';
-      const qhead = document.createElement('div');
-      qhead.className = 'qhead';
-      qhead.textContent = '第 ' + question.order + ' 题 · ' + (question.kind || '') + ' · ' + question.label;
-      box.appendChild(qhead);
-      if (question.prompt) {
-        const prompt = document.createElement('div');
-        prompt.className = 'qt';
-        prompt.textContent = question.prompt;
-        box.appendChild(prompt);
+  function currentKey() {
+    const match = String(location.hash || '').match(/[?&](?:homework_id|set_id)=([^&]+)/);
+    return match ? match[1] : '';
+  }
+  function answerPayload() {
+    const p = Object.assign({}, window.__fastetsAnswerPayload || data);
+    p.active = activeLesson();
+    p.activeIndex = activeIndex();
+    p.key = currentKey();
+    return p;
+  }
+  window.__fastetsAnswerPayloadForFrame = answerPayload;
+  if (!window.__fastetsParentListener) {
+    window.__fastetsParentListener = function (event) {
+      const msg = event && event.data;
+      if (msg && msg.type === 'fastetsAnswerRequest') {
+        try {
+          if (event.source && event.source.postMessage) {
+            event.source.postMessage({ type: 'fastetsAnswerInject', payload: answerPayload() }, '*');
+          }
+        } catch (err) {}
       }
-      question.texts.forEach(function (text, textIndex) {
-        const line = document.createElement('div');
-        line.className = 'a';
-        line.textContent = question.texts.length > 1 ? (textIndex + 1) + '. ' + text : text;
-        box.appendChild(line);
-      });
-      const row = document.createElement('div');
-      row.className = 'row';
-      row.appendChild(button('复制', function () {
-        const text = question.texts.join('\n');
-        if (!text) { say('这道题没有可复制的文本'); return; }
-        if (navigator.clipboard && navigator.clipboard.writeText) {
-          navigator.clipboard.writeText(text).then(function () { say('已复制'); }).catch(function () { say('复制失败，请手动选择'); });
-        } else {
-          say('当前环境不支持一键复制');
+    };
+    window.addEventListener('message', window.__fastetsParentListener, true);
+  }
+  function broadcast() {
+    const frames = document.querySelectorAll('iframe');
+    const p = answerPayload();
+    for (let i = 0; i < frames.length; i++) {
+      try {
+        if (frames[i].contentWindow) {
+          frames[i].contentWindow.postMessage({ type: 'fastetsAnswerInject', payload: p }, '*');
         }
-      }));
-      box.appendChild(row);
-      if (question.alts_total > 0) {
-        const alts = document.createElement('details');
-        alts.className = 'alt';
-        const altSummary = document.createElement('summary');
-        altSummary.textContent = '全部 ' + (question.alts_total + 1) + ' 份备选答案';
-        alts.appendChild(altSummary);
-        question.alts.forEach(function (text) {
-          const line = document.createElement('p');
-          line.textContent = text;
-          alts.appendChild(line);
-        });
-        if (question.alts_total > question.alts.length) {
-          const more = document.createElement('p');
-          more.textContent = '……还有 ' + (question.alts_total - question.alts.length) + ' 份，可在 FastETS 里查看';
-          alts.appendChild(more);
-        }
-        box.appendChild(alts);
-      }
-      details.appendChild(box);
-    });
-    body.appendChild(details);
+      } catch (err) {}
+    }
+    return frames.length;
+  }
+  const count = broadcast();
+  return JSON.stringify({
+    ok: true,
+    total: data.total,
+    frames: count,
+    activeIndex: activeIndex(),
+    route: String(location.hash || '').split('?')[0],
+    key: currentKey()
   });
-  panel.appendChild(body);
-
-  const foot = document.createElement('div');
-  foot.className = 'foot';
-  foot.textContent = 'FastETS · 只展示答案，不会在客户端自动提交';
-  panel.appendChild(foot);
-
-  // Drag the panel by its header.
-  let drag = null;
-  head.addEventListener('pointerdown', function (event) {
-    if (event.target.closest('button')) { return; }
-    const rect = host.getBoundingClientRect();
-    drag = { x: event.clientX, y: event.clientY, left: rect.left, top: rect.top };
-    host.style.right = 'auto';
-    host.style.left = rect.left + 'px';
-    host.style.top = rect.top + 'px';
-    if (head.setPointerCapture) { head.setPointerCapture(event.pointerId); }
-    event.preventDefault();
-  });
-  head.addEventListener('pointermove', function (event) {
-    if (!drag) { return; }
-    const left = Math.max(4, Math.min(window.innerWidth - 80, drag.left + event.clientX - drag.x));
-    const top = Math.max(4, Math.min(window.innerHeight - 60, drag.top + event.clientY - drag.y));
-    host.style.left = left + 'px';
-    host.style.top = top + 'px';
-  });
-  head.addEventListener('pointerup', function () { drag = null; });
-
-  root.appendChild(panel);
-  document.documentElement.appendChild(host);
-  return JSON.stringify({ ok: true, total: data.total });
 })()
 """
     return template.replace("__DATA__", data)
+
+def _answer_watch_top_js() -> str:
+    """Top-page probe used by the persistent injection watcher."""
+    return r"""
+(function () {
+  var items = document.querySelectorAll('.exam-aside .question-list__item');
+  var active = -1;
+  for (var i = 0; i < items.length; i++) {
+    if (items[i].classList.contains('is-active')) { active = i; break; }
+  }
+  var labels = [];
+  for (var j = 0; j < items.length; j++) {
+    labels.push((items[j].innerText || '').replace(/\s+/g, ' ').trim());
+  }
+  var match = String(location.hash || '').match(/[?&](?:homework_id|set_id)=([^&]+)/);
+  return JSON.stringify({
+    activeIndex: active,
+    labels: labels,
+    route: String(location.hash || '').split('?')[0],
+    key: match ? match[1] : ''
+  });
+})()
+"""
 
 
 def _friendly_credential_note(note: str) -> str:
@@ -410,6 +426,9 @@ class FastETSApi:
         self._choose_request: Optional[Dict[str, Any]] = None
         self._choose_event: Optional[threading.Event] = None
         self._choose_choice: Optional[str] = None
+        self._inject_lock = threading.Lock()
+        self._inject_watch: Optional[Dict[str, Any]] = None
+        self._inject_stop = threading.Event()
 
     # -- helpers -------------------------------------------------------------
 
@@ -683,7 +702,7 @@ class FastETSApi:
         )
 
     def inject_answers(self, paper: Dict[str, Any], title: str = "") -> Dict[str, Any]:
-        """Show the parsed answers inside the official ETS page."""
+        """Inject answers into the official ETS question iframe and keep them in sync."""
         from ..core import ets_cdp
 
         status = ets_cdp.client_status()
@@ -692,11 +711,96 @@ class FastETSApi:
         payload = _answer_overlay_payload(paper, title)
         if not payload["total"]:
             return self._fail("没有可显示的题目，请先解析作业")
+        work = {
+            "id": str((paper or {}).get("id") or ""),
+            "title": title or payload.get("title") or "",
+            "payload": payload,
+            "contexts": {},
+            "last_key": "",
+            "last_active": -1,
+            "last_installed": -1,
+        }
+        with self._inject_lock:
+            self._inject_watch = work
+            if not self._inject_stop.is_set():
+                self._inject_stop.clear()
+        if not getattr(self, "_inject_thread", None) or not self._inject_thread.is_alive():
+            self._inject_thread = threading.Thread(
+                target=self._inject_watcher_loop,
+                name="fastets-answer-watcher",
+                daemon=True,
+            )
+            self._inject_thread.start()
         try:
+            tick = ets_cdp.apply_injection_tick(
+                _FRAME_BRIDGE_JS,
+                _answer_watch_top_js(),
+                payload,
+                work["contexts"],
+            )
             ets_cdp.evaluate_js(_answer_overlay_js(payload))
         except Exception as exc:  # noqa: BLE001
             return self._fail(f"显示到 E听说 失败：{exc}")
-        return self._ok(total=payload["total"], title=payload["title"])
+        work["last_key"] = str(tick.get("key") or "")
+        work["last_active"] = int(tick.get("activeIndex") or -1)
+        work["last_installed"] = int(tick.get("installed") or 0)
+        installed = int(tick.get("installed") or 0)
+        if not installed:
+            return self._fail("当前 E听说 页面没有检测到答题题目，请先进入作业题目页面再点“显示到 E听说”")
+        return self._ok(
+            total=payload["total"],
+            title=payload["title"],
+            frames=installed,
+            watched=True,
+        )
+
+    def stop_inject_answers(self) -> Dict[str, Any]:
+        with self._inject_lock:
+            self._inject_watch = None
+            self._inject_stop.set()
+        return self._ok(stopped=True)
+
+    def _inject_watcher_loop(self) -> None:
+        """Keep the injected answers alive while the official client navigates.
+
+        ETS rebuilds its sandboxed question iframe when the user enters an
+        attempt or switches 大题.  A one-shot injection disappears; this loop
+        re-attaches only when the client page/frame/active group changes.
+        """
+        from ..core import ets_cdp
+
+        while not self._inject_stop.is_set():
+            with self._inject_lock:
+                work = self._inject_watch
+            if work is None:
+                time.sleep(0.4)
+                continue
+            try:
+                tick = ets_cdp.apply_injection_tick(
+                    _FRAME_BRIDGE_JS,
+                    _answer_watch_top_js(),
+                    work["payload"],
+                    work["contexts"],
+                    timeout=4.0,
+                )
+            except Exception:  # noqa: BLE001 - ETS may briefly restart/navigate
+                time.sleep(0.8)
+                continue
+            try:
+                installed = int(tick.get("installed") or 0)
+                active = int(tick.get("activeIndex") or -1)
+                key = str(tick.get("key") or "")
+                if installed and (key != work["last_key"] or active != work["last_active"] or active < 0):
+                    try:
+                        ets_cdp.evaluate_js(_answer_overlay_js(work["payload"]))
+                    except Exception:  # noqa: BLE001
+                        pass
+                work["last_key"] = key
+                work["last_active"] = active
+                work["last_installed"] = installed
+            except Exception:  # noqa: BLE001
+                pass
+            self._inject_stop.wait(0.75)
 
     # -- changyan (畅言) web login -------------------------------------------
 

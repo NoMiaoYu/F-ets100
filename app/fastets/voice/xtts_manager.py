@@ -131,8 +131,17 @@ def status() -> Dict[str, Any]:
     presence = (pydeps_dir() / "TTS").exists() or (pydeps_dir() / "coqui_tts").exists()
     with _lock:
         tail = list(_state.get("install_tail") or [])
+    try:
+        torchcodec_present = bool(
+            (pydeps_dir() / "torchcodec").exists()
+            or (pydeps_dir() / "torchcodec").with_suffix(".pyd").exists()
+            or list(pydeps_dir().glob("torchcodec*"))
+        )
+    except OSError:
+        torchcodec_present = False
     return {
         "dependency": dependency,
+        "torchcodec_present": torchcodec_present,
         "dependency_present": presence,
         "install_tail": tail,
         "torch": torch,
@@ -272,16 +281,21 @@ def _install_job(python: List[str]) -> str:
         raise RuntimeError("PyTorch 安装失败，请查看安装日志")
 
     with _lock:
-        _state["message"] = "安装 Coqui TTS…"
-    code = _pip_stream(python, [PIP_PACKAGE])
+        _state["message"] = "安装 Coqui TTS 与音频编解码依赖…"
+    # coqui-tts >=0.28 needs torchcodec on PyTorch 2.9+.  Install it together
+    # with the main package instead of only printing Coqui's error message.
+    code = _pip_stream(python, [f"{PIP_PACKAGE}[codec]"])
     if code != 0:
-        raise RuntimeError("Coqui TTS 安装失败，请查看安装日志")
+        # Older coqui releases do not define the extra; install pieces directly.
+        code = _pip_stream(python, [PIP_PACKAGE, "torchcodec>=0.8.0", "torchaudio", "torch"])
+    if code != 0:
+        raise RuntimeError("Coqui TTS / torchcodec 安装失败，请查看安装日志")
 
     _probe.clear()
     importlib.invalidate_caches()
     dep = _probe_dependency()
     if dep["installed"]:
-        return f"依赖安装完成（{PIP_PACKAGE} + torch + torchaudio）"
+        return f"依赖安装完成（{PIP_PACKAGE}[codec] + torch + torchaudio + torchcodec）"
     return "安装完成但导入失败：" + str(dep["message"])[:180]
 
 

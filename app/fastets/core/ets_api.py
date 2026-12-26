@@ -449,6 +449,19 @@ class EtsApiClient:
                 continue
             struct = row.get("struct") or {}
             contents = struct.get("contents") if isinstance(struct, dict) else []
+            raw_structs = row.get("structs")
+            if isinstance(raw_structs, list) and raw_structs:
+                flattened = []
+                for item in raw_structs:
+                    if not isinstance(item, dict):
+                        continue
+                    flattened.extend(
+                        pack
+                        for pack in (item.get("contents") or [])
+                        if isinstance(pack, dict)
+                    )
+                if flattened:
+                    contents = flattened
             homeworks.append(
                 {
                     "id": str(row.get("id", "")),
